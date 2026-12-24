@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VAPOR STRIKE</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:#05080c}
+  body{font-family:"Courier New",ui-monospace,monospace;color:#cfe8d4;-webkit-font-smoothing:antialiased}
+  /* the mouse IS the stick (no pointer lock), so the cursor doubles as the
+     stick position — a crosshair reads as a game reticle instead of an arrow */
+  #app{position:fixed;inset:0;cursor:crosshair}
+  #app canvas{display:block}
+
+  /* ── CSS grade layer: vignette + faint scanlines + cockpit-glass green.
+       Three cheap layers, all subtle — readability beats mood every time.
+       The vignette and scanlines composite source-over; the GREEN does not. A
+       source-over tint over an already-clipped framebuffer pulls R down while green is
+       held up, so the sun's clipped yellow bloom wore a chartreuse ring. #tint is
+       soft-light instead: it cannot lift a channel that is already at 1.0, so the green
+       lands on the mid-tones and leaves the highlights alone. ── */
+  /* cockpit view (V). The 3D airframe is hidden from the seat, so this screen-fixed
+     canopy frame is what tells you where you are. Pure CSS — zero GPU cost — and it
+     sits UNDER #tint/#grade (z2) so the vignette and scanlines grade it with the scene,
+     and under #hud (z3) so no readout is ever covered. Invisible in chase view. */
+  #ckFrame{position:fixed;inset:0;z-index:1;pointer-events:none;opacity:0;
+    transition:opacity .25s ease}
+  #ckFrame.on{opacity:1}
+  /* glareshield coaming: a wide arc whose crown just clears the bottom edge */
+  #ckFrame::before{content:"";position:absolute;z-index:2;left:-12%;right:-12%;
+    top:89%;height:60%;border-radius:50% 50% 0 0 / 20% 20% 0 0;
+    background:linear-gradient(#1b2622,#0b1311 16%,#050908);
+    box-shadow:0 -1px 0 rgba(150,235,190,.18),0 -12px 30px rgba(0,0,0,.42)}
+  /* windscreen bow: one big ellipse whose arch spans the upper frame; the spread
+     shadow darkens everything OUTSIDE it, like the heavier tint of the side glass */
+  #ckFrame::after{content:"";position:absolute;z-index:1;left:-6%;right:-6%;
+    top:5%;height:160%;border-radius:50%;border:3px solid rgba(8,14,12,.80);
+    box-shadow:0 0 0 100vmax rgba(2,6,5,.20),inset 0 0 22px rgba(0,0,0,.22)}
+
+  #grade{position:fixed;inset:0;z-index:2;pointer-events:none;
+    background:
+      radial-gradient(ellipse 74% 66% at 50% 48%,
+        rgba(0,0,0,0) 46%, rgba(3,9,12,.20) 76%, rgba(2,6,9,.50) 100%);}
+  #grade::after{content:'';position:absolute;inset:0;opacity:.30;
+    background:repeating-linear-gradient(to bottom,
+      rgba(0,0,0,.13) 0 1px, rgba(0,0,0,0) 1px 3px);}
+  /* §8b's military-green mood. Strongest at the PERIPHERY — the middle of the frame,
+     where you aim and where the reticle lives, stays colour-neutral. Its own layer
+     because a blend mode inside #grade would only blend with #grade. */
+  #tint{position:fixed;inset:0;z-index:2;pointer-events:none;mix-blend-mode:soft-light;
+    background:
+      radial-gradient(ellipse 58% 54% at 50% 50%,
+        rgba(150,196,168,0) 40%, rgba(150,196,168,.30) 80%, rgba(140,190,162,.46) 100%),
+      linear-gradient(to top, rgba(150,196,168,.24), rgba(150,196,168,.06) 34%);}
+
+  /* ══════════ HUD — military-green monochrome, never eats pointer events ══════════
+     Every panel is position:fixed to a corner, so the middle of the frame (jet,
+     reticle, bandits) is left completely alone. #hudMain carries the show/hide
+     opacity so the dev FPS readout survives the menu fade. */
+  #hud{position:fixed;inset:0;z-index:3;pointer-events:none;
+    color:#7ef0ac;text-transform:uppercase;
+    text-shadow:0 0 8px rgba(0,26,13,.95),0 1px 1px rgba(0,0,0,.6)}
+  #hudMain{transition:opacity .3s ease}
+  #hudMain.off{opacity:0}
+  /* the plate is what makes the text survive sun glitter on the water — the
+     numbers are the game state, so they win over the mood every time */
+  #hud .pnl{position:fixed;padding:6px 9px 7px;line-height:1.34;
+    background:linear-gradient(rgba(4,14,9,.44),rgba(4,14,9,.20));
+    border:1px solid rgba(126,240,172,.20);
+    box-shadow:inset 0 0 16px rgba(126,240,172,.05)}
+  #hud .lbl{font-size:9.5px;letter-spacing:.20em;color:rgba(126,240,172,.74)}
+  #hud .val{font-size:13.5px;font-weight:700;letter-spacing:.05em}
+  #hud .row{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+  #hud .big{font-size:27px;font-weight:700;letter-spacing:.07em;line-height:1.06;
+    color:#bcffd8;text-shadow:0 0 15px rgba(120,255,180,.38),0 0 8px rgba(0,24,12,.9)}
+  #hud .tag{font-size:9.5px;letter-spacing:.18em;padding:0 4px;
+    border:1px solid rgba(126,240,172,.38);color:rgba(150,245,190,.92)}
+  /* segmented bars: one <i> whose width is the value, plus a ::after comb */
+  #hud .bar{position:relative;display:block;height:8px;overflow:hidden;
+    background:rgba(3,13,8,.62);border:1px solid rgba(126,240,172,.22)}
+  #hud .bar>i{position:absolute;left:0;top:0;bottom:0;width:100%;
+    background:linear-gradient(#a6ffcc,#4fd18c);
+    box-shadow:0 0 8px rgba(126,240,172,.45)}
+  #hud .bar::after{content:'';position:absolute;inset:0;
+    background:repeating-linear-gradient(90deg,
+      rgba(0,0,0,0) 0 6px, rgba(2,11,7,.85) 6px 8px)}
+  #hud .grow{flex:1}
+
+  #hTL{left:14px;top:12px;min-width:132px}
+  #hTR{right:14px;top:30px;text-align:right}
+  #hTR .row{justify-content:flex-end}
+  #hTR #hAB{visibility:hidden;color:#ffd9a0;border-color:rgba(255,200,130,.55)}
+  #hTR #hAB.on{visibility:visible;animation:abp .5s steps(1,end) infinite}
+  @keyframes abp{0%,49%{opacity:1}50%,100%{opacity:.5}}
+
+  #hBL{left:14px;bottom:14px;width:196px}
+  #hBL .bar{margin:3px 0 5px}
+  /* hull damage escalates by COLOUR only — the layout never moves, so the number
+     stays where your eye already learned to look */
+  #hBL.warn .bar>i{background:linear-gradient(#ffe7a6,#e8a63c);
+    box-shadow:0 0 8px rgba(255,190,90,.45)}
+  #hBL.warn #hHp{color:#ffd894}
+  #hBL.crit{border-color:rgba(255,110,80,.45)}
+  #hBL.crit .bar>i{background:linear-gradient(#ffb4a0,#e8402a);
+    box-shadow:0 0 9px rgba(255,80,50,.5)}
+  #hBL.crit #hHp{color:#ff8f74;animation:lockp .5s steps(1,end) infinite}
+  #hud .pip{display:inline-block;width:9px;height:9px;margin-right:5px;
+    background:#8dffbc;box-shadow:0 0 7px rgba(126,240,172,.55);
+    clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+  #hud .pip.off{background:rgba(126,240,172,.17);box-shadow:none}
+
+  #hWpn{left:50%;transform:translateX(-50%);bottom:15px;width:286px;text-align:center}
+  #hWpn .row{gap:8px}
+  #hWpn #hMslTxt{min-width:34px;text-align:right}
+  #hWpn.rdy .bar>i{background:linear-gradient(#d8ffe9,#6ff2ab)}
+  #hLock{margin-top:6px;font-size:12.5px;font-weight:700;letter-spacing:.24em}
+  #hLock.none{color:rgba(126,240,172,.42)}
+  #hLock.soft{color:#c2ffdc}
+  #hLock.hard{color:#ff7154;text-shadow:0 0 12px rgba(255,70,40,.5),0 1px 2px rgba(0,0,0,.8);
+    animation:lockp .5s steps(1,end) infinite}
+  @keyframes lockp{0%,49%{opacity:1}50%,100%{opacity:.58}}
+
+  #hRadar{right:14px;bottom:14px;padding:5px 6px 6px}
+  #hRadar .row{justify-content:space-between;gap:10px;margin-bottom:3px}
+  #hRadarCv{display:block}
+
+  /* red is the ONE break from the green monochrome, and only for threats — it
+     matches the hard-lock reticle so the language stays consistent */
+  #hWarn{position:fixed;left:50%;top:8.2%;transform:translateX(-50%);display:none;
+    padding:5px 16px;white-space:pre-line;text-align:center;
+    /* padding-left cancels the trailing letter-space, which otherwise pulls
+       centred tracked text visibly left of the box centre */
+    /* the one element that scales with the viewport: on a 4K screen a 15px
+       threat warning is not a threat warning */
+    font-size:clamp(15px,1.15vw,21px);
+    font-weight:700;letter-spacing:.30em;padding-left:calc(16px + .30em);
+    color:#ff8163;
+    background:rgba(32,6,3,.30);
+    border-top:1px solid rgba(255,110,80,.5);border-bottom:1px solid rgba(255,110,80,.5);
+    text-shadow:0 0 11px rgba(255,60,30,.55),0 1px 2px rgba(0,0,0,.85)}
+  #hWarn.on{display:block;animation:warnb .62s steps(1,end) infinite}
+  @keyframes warnb{0%,49%{opacity:1}50%,100%{opacity:.42}}
+
+  #hToast{position:fixed;left:50%;top:21%;transform:translate(-50%,0);opacity:0;
+    font-size:clamp(17px,2.3vw,25px);font-weight:700;letter-spacing:.36em;
+    padding-left:.36em;white-space:nowrap;color:#dcffec;
+    text-shadow:0 0 18px rgba(120,255,180,.45),0 2px 3px rgba(0,0,0,.8)}
+
+  @media (max-width:780px){
+    #hud .big{font-size:20px}
+    #hWpn{width:214px}
+    #hRadarCv{width:104px!important;height:104px!important}
+  }
+
+  /* ── mute button: the ONE interactive HUD element, so it lives OUTSIDE #hud.
+       #hud is a z-index:3 stacking context, so a child of it can never rise above
+       the z-index:4 start screen — and a mute you cannot reach before the first
+       click is not a mute. Sits just above the hull panel. ── */
+  #hMute{position:fixed;left:14px;bottom:96px;z-index:5;pointer-events:auto;cursor:pointer;
+    font:700 10px/1 "Courier New",ui-monospace,monospace;letter-spacing:.16em;
+    text-transform:uppercase;padding:6px 9px;color:#8dffbc;
+    background:linear-gradient(rgba(4,14,9,.62),rgba(4,14,9,.34));
+    border:1px solid rgba(126,240,172,.28);
+    text-shadow:0 0 8px rgba(0,26,13,.9)}
+  #hMute:hover{color:#dcffec;border-color:rgba(126,240,172,.62)}
+  #hMute.muted{color:#ff8163;border-color:rgba(255,110,80,.45)}
+
+  /* ── floating 3D-anchored score popups (FX.popup). DOM, so the text costs zero
+       draw calls and stays crisp; only live popups are ever written to. ── */
+  #hudFx{position:fixed;inset:0;pointer-events:none}
+  #hudFx .pop{position:absolute;left:0;top:0;opacity:0;white-space:nowrap;
+    font-size:clamp(14px,1.25vw,19px);font-weight:700;letter-spacing:.10em;
+    transform:translate3d(-9999px,-9999px,0);
+    text-shadow:0 0 12px rgba(0,32,16,.95),0 1px 2px rgba(0,0,0,.9)}
+  /* ── boresight pipper: where the GUNS converge, which is not screen centre (the
+       chase cam's axis is depressed by CAM_DROP). Deliberately thin — it is a gun
+       reference, not a second reticle competing with the lock ring. ── */
+  #hudFx .bore{position:absolute;left:50%;top:50%;width:26px;height:26px;opacity:0;
+    margin:-13px 0 0 -13px;border:1.5px solid rgba(126,240,172,.62);border-radius:50%;
+    box-shadow:0 0 6px rgba(0,20,10,.85)}
+  #hudFx .bore::before,#hudFx .bore::after{content:'';position:absolute;
+    background:rgba(126,240,172,.62)}
+  #hudFx .bore::before{left:50%;top:-7px;width:1.5px;height:5px;margin-left:-.75px}
+  #hudFx .bore::after{left:50%;bottom:-7px;width:1.5px;height:5px;margin-left:-.75px}
+
+  /* ── damage flash (FX.flash). Masked to the PERIPHERY: a full white-out over the
+       reticle would hide the very thing that just shot at you. ── */
+  #flash{position:fixed;inset:0;z-index:6;pointer-events:none;opacity:0;
+    background:#ff3a1e;
+    -webkit-mask-image:radial-gradient(ellipse 82% 74% at 50% 50%,rgba(0,0,0,.10) 26%,#000 100%);
+    mask-image:radial-gradient(ellipse 82% 74% at 50% 50%,rgba(0,0,0,.10) 26%,#000 100%)}
+
+  #fps{position:fixed;right:8px;top:6px;font-size:11px;letter-spacing:1px;
+    color:#8ef0b0;opacity:0;text-shadow:0 0 6px rgba(0,0,0,.9)}
+  body.dev #fps{opacity:.85}
+
+  /* ══════════ screens: start / pause / gameover ══════════
+     ONE overlay, three panels, switched by a single class on #screens — so a
+     state transition is one className write and nothing else.
+     The veil is a VERTICAL gradient, not a wash: dark where the type sits, almost
+     clear across the middle third so the jet and the sun glitter still carry the
+     frame. A flat scrim over a scene this expensive is a waste of the scene. */
+  #screens{position:fixed;inset:0;z-index:4;display:none;place-items:center;
+    padding-bottom:40vh;cursor:pointer;text-align:center;
+    /* Lightened: these veils stack with #grade's own vignette (up to .66 at the edge),
+       and together they were costing ~75% of the luminance at the top of the frame —
+       the menu was the darkest image in the game and it is the first thing seen. */
+    background:
+      linear-gradient(180deg,rgba(2,7,10,.26) 0%,rgba(2,7,10,.16) 30%,
+        rgba(2,7,10,.02) 54%,rgba(2,7,10,.10) 100%),
+      radial-gradient(ellipse 72% 62% at 50% 46%,rgba(0,0,0,0) 42%,rgba(2,6,9,.12) 100%)}
+  #screens.on{display:grid}
+  #screens .scr{display:none}
+  #screens.start #scStart,#screens.over #scOver,#screens.pause #scPause{display:block}
+  /* Death and pause are MODAL: the scene drops to a ghost behind them. The start
+     screen can afford to show off the water because it has nothing to read but
+     three words; a four-tile score report cannot sit on a sunlit jet. */
+  /* …but a veil that erases the scene is not modal, it is a black rectangle: at
+     .93/.84/.78 the wreck and the water were gone and 85% of the frame was dead. */
+  #screens.over,#screens.pause{padding-bottom:26vh;
+    background:linear-gradient(180deg,rgba(2,7,10,.72) 0%,rgba(2,7,10,.66) 40%,
+      rgba(2,7,10,.62) 100%)}
+
+  /* fit-content + auto margins, NOT inline-block: these are siblings of the title
+     plate, and an inline box wide enough to fit beside it lands on its line. */
+  #screens .kick{width:fit-content;margin:0 auto 14px;font-size:10px;letter-spacing:.60em;
+    padding:3px 10px 3px calc(10px + .60em);
+    color:rgba(172,250,206,.92);background:rgba(2,10,7,.40);
+    text-shadow:0 0 10px rgba(0,0,0,.9)}
+  /* AIRCRAFT DOWN was dim red on a dark frame — too weak for the one line that tells
+     you why the run ended. Brighter, warmer, on a deeper plate with a red glow. */
+  #screens .kick.crit{color:rgba(255,206,190,.99);background:rgba(46,6,2,.72);
+    text-shadow:0 0 14px rgba(255,70,40,.85),0 0 3px rgba(0,0,0,.95)}
+  /* title plate: hairlines + two corner brackets + a slow sweep line, the same
+     targeting language as the reticle and the radar graticule */
+  #screens .frame{position:relative;display:inline-block;padding:13px 24px 17px;
+    border-top:1px solid rgba(126,240,172,.26);border-bottom:1px solid rgba(126,240,172,.26);
+    /* a whisper of a plate: enough to separate the title from the horizon line
+       running straight through it, not enough to become a box */
+    background:linear-gradient(rgba(3,12,9,.20),rgba(3,12,9,.02) 62%,rgba(3,12,9,.12))}
+  #screens .frame::before,#screens .frame::after{content:'';position:absolute;
+    width:20px;height:20px;border:2px solid rgba(140,250,190,.62)}
+  #screens .frame::before{left:-1px;top:-1px;border-right:0;border-bottom:0}
+  #screens .frame::after{right:-1px;bottom:-1px;border-left:0;border-top:0}
+  #screens .scan{position:absolute;left:5%;right:5%;height:1px;pointer-events:none;
+    background:linear-gradient(90deg,rgba(126,240,172,0),rgba(180,255,212,.80),rgba(126,240,172,0));
+    animation:scansw 4s linear infinite}
+  /* The loop deliberately BEGINS mid-sweep. Headless Chrome renders CSS animations
+     at t=0 (a negative animation-delay does not move it), and t=0 is the only frame
+     a verification screenshot ever sees — a sweep that starts invisible at the top
+     photographs as nothing at all. */
+  @keyframes scansw{0%{top:46%;opacity:.85}27%{top:92%;opacity:.85}
+    33%{top:92%;opacity:0}34%{top:4%;opacity:0}40%{top:4%;opacity:.85}
+    100%{top:46%;opacity:.85}}
+
+  #screens h1{font-size:clamp(38px,8.4vw,98px);line-height:.98;font-weight:700;
+    letter-spacing:.15em;padding-left:.15em;color:#eafff3;
+    /* the two 2px colour offsets are a fake chromatic edge — one element, no
+       stacking games, and it stops a big monospace title reading as a heading */
+    /* the dark layers carry the type now that the plate behind it is a whisper */
+    text-shadow:2px 0 0 rgba(255,110,80,.34),-2px 0 0 rgba(90,200,255,.20),
+      0 3px 0 #0b2419,0 4px 10px rgba(0,0,0,.92),0 6px 30px rgba(0,0,0,.85),
+      0 0 46px rgba(110,255,180,.30)}
+  #screens h1.sm{font-size:clamp(25px,4.4vw,50px);letter-spacing:.21em;padding-left:.21em}
+  #screens h1.crit{color:#ffe2d6;
+    text-shadow:2px 0 0 rgba(126,240,172,.26),-2px 0 0 rgba(255,60,30,.30),
+      0 3px 0 #2a0d07,0 5px 24px rgba(0,0,0,.72),0 0 44px rgba(255,90,50,.34)}
+
+  /* The deck the start screen sits on is the brightest surface in the game, and
+     white type at 62% opacity disappeared into it. The call to action gets the same
+     plate + hairlines the HUD panels use, for the same reason they have one. */
+  #screens .sub{width:fit-content;margin:20px auto 0;font-size:clamp(13px,1.2vw,17px);
+    letter-spacing:.48em;padding:5px 14px 5px calc(14px + .48em);color:#eafff5;
+    background:rgba(2,10,7,.44);
+    border-top:1px solid rgba(126,240,172,.22);border-bottom:1px solid rgba(126,240,172,.22);
+    text-shadow:0 0 14px rgba(0,0,0,.95),0 0 26px rgba(90,230,150,.35);
+    animation:blip 1.6s ease-in-out infinite}
+  @keyframes blip{0%,100%{opacity:.76}50%{opacity:1}}
+
+  /* control legend: a fixed bottom strip, because the middle of the frame belongs
+     to the jet (it is flying on autopilot behind this screen) */
+  #scStart .keys{position:fixed;left:0;right:0;bottom:23px;display:flex;flex-wrap:wrap;
+    justify-content:center;gap:7px 15px;font-size:10px;letter-spacing:.16em;
+    color:rgba(150,235,190,.60)}
+  #scStart .keys b{display:inline-block;margin-right:5px;padding:1px 5px;font-weight:700;
+    color:#cfffe4;border:1px solid rgba(126,240,172,.30);background:rgba(4,14,9,.52)}
+
+  /* pause card: the same bindings, but grouped and readable rather than a wrapped strip.
+     Columns, so nine-plus entries stay scannable instead of becoming a wall. */
+  /* a backing panel, not bare text: the paused frame still shows the sea and the jet
+     through it, and 10px letter-spaced labels vanish over sun glitter without it.
+     max-width keeps the four groups as one centred block instead of spanning the frame. */
+  #screens .ctrlgrid{display:flex;flex-wrap:wrap;justify-content:center;
+    gap:12px 26px;margin:26px auto 0;text-align:left;
+    max-width:600px;padding:16px 22px 14px;
+    background:linear-gradient(rgba(3,12,8,.80),rgba(3,12,8,.62));
+    border:1px solid rgba(126,240,172,.20)}
+  #screens .ctrlgrid .grp{min-width:164px}
+  #screens .ctrlgrid .gh{font-size:9px;letter-spacing:.28em;color:rgba(126,240,172,.72);
+    padding-bottom:5px;margin-bottom:6px;border-bottom:1px solid rgba(126,240,172,.20)}
+  #screens .ctrlgrid .cr{display:flex;align-items:baseline;gap:8px;
+    font-size:10px;letter-spacing:.13em;line-height:2.05;color:rgba(186,246,213,.92)}
+  #screens .ctrlgrid .cr b{flex:0 0 auto;min-width:60px;text-align:center;
+    padding:1px 5px;font-weight:700;color:#cfffe4;
+    border:1px solid rgba(126,240,172,.30);background:rgba(4,14,9,.52)}
+  @media (max-width:680px){ #screens .ctrlgrid{gap:10px 16px} }
+
+  #screens .stats{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-top:23px}
+  /* a FIXED width, not min-width: left-aligned tiles with min-width gave SCORE,
+     SESSION BEST, WAVE and KILLS four different widths and a ragged row */
+  #screens .st{width:142px;padding:7px 13px 9px;text-align:left;
+    background:linear-gradient(rgba(4,14,9,.58),rgba(4,14,9,.26));
+    border:1px solid rgba(126,240,172,.20)}
+  #screens .st .k{display:block;font-size:9.5px;letter-spacing:.20em;color:rgba(126,240,172,.72)}
+  #screens .st .v{display:block;margin-top:2px;font-size:23px;font-weight:700;
+    letter-spacing:.04em;color:#bcffd8}
+  #screens .st.hi .v{color:#ffe2a0}
+  /* visibility, not display: the badge always holds its line so the panel below
+     it never jumps between a run that beat the best and one that did not */
+  #screens .badge{display:inline-block;visibility:hidden;margin-top:15px;
+    padding:3px 12px 3px calc(12px + .30em);font-size:10.5px;font-weight:700;
+    letter-spacing:.30em;color:#0a1a11;background:#ffe08a;
+    box-shadow:0 0 22px rgba(255,210,120,.45);animation:lockp .5s steps(1,end) infinite}
+  #screens .badge.on{visibility:visible}
+
+  @media (max-width:780px){
+    #screens .st{width:112px}
+    #scStart .keys{font-size:9px;gap:5px 10px}
+  }
+
+  /* ══════════ multiplayer (src/mp/) ══════════
+     Nothing below shows unless a SERVED page finds an arena server: #mpOpen starts
+     hidden, and the card / in-match overlay key off two body classes the MP section
+     sets — mpl (lobby card up) and mp (a match is on). */
+  #mpOpen{display:block;margin:16px auto 0;padding:7px 18px 7px calc(18px + .42em);
+    font:inherit;font-size:12px;font-weight:700;letter-spacing:.42em;cursor:pointer;
+    color:#cfffe4;background:rgba(2,10,7,.55);border:1px solid rgba(126,240,172,.42);
+    text-shadow:0 0 10px rgba(0,0,0,.9)}
+  #mpOpen:hover{background:rgba(20,60,38,.72);border-color:rgba(170,255,210,.78)}
+  body.mpl #screens{display:none!important}
+  /* safe + scroll: in a window shorter than the card, its top and its BACK button stay reachable */
+  #mp{position:fixed;inset:0;z-index:5;display:none;place-items:safe center;overflow:auto;padding:16px 16px 12vh;
+    text-align:center;background:linear-gradient(180deg,rgba(2,7,10,.58),rgba(2,7,10,.28) 50%,
+      rgba(2,7,10,.58))}
+  body.mpl #mp{display:grid}
+  #mp .card{position:relative;width:min(440px,calc(100vw - 32px));box-sizing:border-box;
+    padding:18px 22px 20px;background:linear-gradient(rgba(3,12,8,.88),rgba(3,12,8,.72));
+    border:1px solid rgba(126,240,172,.26)}
+  #mp .card::before,#mp .card::after{content:'';position:absolute;width:18px;height:18px;
+    border:2px solid rgba(140,250,190,.62)}
+  #mp .card::before{left:-1px;top:-1px;border-right:0;border-bottom:0}
+  #mp .card::after{right:-1px;bottom:-1px;border-left:0;border-top:0}
+  #mp .kick{font-size:10px;letter-spacing:.46em;color:rgba(172,250,206,.85);margin-bottom:8px}
+  #mp h2{margin:0 0 16px;font-size:26px;letter-spacing:.24em;padding-left:.24em;color:#eafff3;
+    text-shadow:0 3px 0 #0b2419,0 0 30px rgba(110,255,180,.30)}
+  #mp label{display:block;margin-bottom:2px;font-size:9.5px;letter-spacing:.24em;
+    color:rgba(126,240,172,.74);text-align:left}
+  #mp input{flex:1;min-width:0;padding:8px 10px;font:inherit;font-size:16px;font-weight:700;
+    letter-spacing:.16em;text-transform:uppercase;color:#eafff3;background:rgba(1,6,4,.82);
+    border:1px solid rgba(126,240,172,.35);outline:none;cursor:text}
+  #mp input:focus{border-color:rgba(170,255,210,.82)}
+  .mpRow{display:flex;gap:8px;justify-content:center;margin-top:10px}
+  .mpBtn{padding:8px 18px;font:inherit;font-size:12px;font-weight:700;letter-spacing:.28em;
+    cursor:pointer;color:#06130c;background:#7ef0ac;border:1px solid #7ef0ac}
+  .mpBtn:hover{background:#a6ffcc}
+  .mpBtn.on{background:#ffe08a;border-color:#ffe08a}
+  .mpBtn.ghost{color:#cfffe4;background:transparent;border-color:rgba(126,240,172,.40)}
+  .mpBtn.ghost:hover{background:rgba(20,60,38,.6)}
+  .mpBtn:disabled{opacity:.4;cursor:default}
+  #mpList{list-style:none;margin:0;padding:0;text-align:left}
+  #mpList li{display:flex;justify-content:space-between;gap:10px;padding:7px 10px;margin-bottom:5px;
+    font-size:12px;letter-spacing:.14em;color:#eafff3;background:rgba(4,14,9,.58);
+    border-left:3px solid var(--c,#7ef0ac)}
+  #mpList li b{color:var(--c,#eafff3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #mpList li span{color:rgba(126,240,172,.50)}
+  #mpList li span.ok{color:#9dffc4}
+  #mpList li.empty{color:rgba(126,240,172,.32);border-left-color:rgba(126,240,172,.14)}
+  #mpMsg{min-height:1.4em;margin-top:12px;font-size:10px;letter-spacing:.16em;line-height:1.5;
+    color:rgba(186,246,213,.82)}
+  #mpMsg.bad{color:#ffb4a0}
+  /* rooms (body.mpr): only the public server has them; the office arena keeps its one JOIN */
+  #mpRooms,#mpInvite{display:none}
+  body.mpr #mpJoinBtn{display:none}
+  body.mpr #mpRooms{display:block}
+  .mpBtn.wide{flex:1}
+  .mpOr{display:flex;align-items:center;gap:10px;margin:18px 0 10px;font-size:9.5px;
+    letter-spacing:.24em;color:rgba(126,240,172,.62)}
+  .mpOr::before,.mpOr::after{content:'';flex:1;height:1px;background:rgba(126,240,172,.20)}
+  #mpCode{letter-spacing:.34em}
+  body.mpr #mpInvite{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid rgba(126,240,172,.18);
+    font-size:10px;letter-spacing:.24em;color:rgba(126,240,172,.74)}
+  #mpInvite b{margin-left:4px;font-size:21px;letter-spacing:.20em;color:#eafff3;vertical-align:-3px}
+  #mpInvite .mpBtn{padding:7px 12px;font-size:10.5px;letter-spacing:.16em}
+
+  /* the published page on a phone: there is nothing here to fly with. No script — the link
+     sets the :target that hides it (an iPad with a keyboard and trackpad can go on) */
+  #phone{display:none}
+  @media (hover:none) and (pointer:coarse){
+    body.pub #phone{position:fixed;inset:0;z-index:8;display:grid;place-items:center;padding:24px;
+      text-align:center;background:rgba(2,7,10,.95)}
+    #phone p{margin:0 0 14px;font-size:17px;line-height:1.6;letter-spacing:.06em;color:#eafff3}
+    #phone a{color:#7ef0ac;font-size:13px;letter-spacing:.10em}
+    body.pub #anyway:target ~ #phone{display:none}
+  }
+
+  #mpHud{position:fixed;inset:0;z-index:3;pointer-events:none;display:none;color:#7ef0ac;
+    text-transform:uppercase;text-shadow:0 0 8px rgba(0,26,13,.95),0 1px 1px rgba(0,0,0,.6)}
+  body.mp #mpHud{display:block}
+  body.mp #hTL{display:none}
+  /* the pilots panel and the zone panel stack in one column: the roster's height
+     changes with the player count, and the zone panel must never sit on top of it */
+  #mpSide{position:fixed;left:14px;top:12px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+  #mpInfo{min-width:150px;padding:6px 9px 8px;box-sizing:border-box;
+    background:linear-gradient(rgba(4,14,9,.44),rgba(4,14,9,.20));border:1px solid rgba(126,240,172,.20)}
+  #mpInfo .lbl{font-size:9.5px;letter-spacing:.20em;color:rgba(126,240,172,.74)}
+  #mpInfo .pl{margin-top:4px;padding-left:7px;font-size:12px;font-weight:700;letter-spacing:.08em;
+    color:var(--c,#eafff3);border-left:3px solid var(--c,#7ef0ac);white-space:nowrap}
+  #mpInfo .pl.down{opacity:.36;text-decoration:line-through}
+  /* zone panel (src/mp/zone.js): the shrink timer turns amber while the wall moves,
+     the distance line red while you are outside it */
+  #mpZone{min-width:150px;padding:5px 9px 7px;box-sizing:border-box;line-height:1.38;
+    background:linear-gradient(rgba(4,14,9,.44),rgba(4,14,9,.20));border:1px solid rgba(126,240,172,.20)}
+  #mpZone .lbl{font-size:9.5px;letter-spacing:.20em;color:rgba(126,240,172,.74)}
+  #mpZone .lbl b{float:right;margin-left:12px;font-weight:700;color:#bcffd8}
+  #mpZoneT{font-size:12.5px;font-weight:700;letter-spacing:.10em;white-space:nowrap}
+  #mpZone.shr #mpZoneT{color:#ffd28a}
+  #mpZoneD{font-size:10.5px;letter-spacing:.14em;color:rgba(170,245,200,.70);white-space:nowrap}
+  #mpZoneArw{display:none;width:0;height:0;margin:0 7px 0 1px;vertical-align:-1px;
+    border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:10px solid #ff8a64}
+  #mpZone.out{border-color:rgba(255,120,80,.55)}
+  #mpZone.out #mpZoneD{color:#ffab8f;font-weight:700}
+  #mpZone.out #mpZoneArw{display:inline-block}
+  #mpZone.nod #mpZoneD{display:none}
+  /* outside the zone: the screen edge burns. With the grade (z2) and before the HUD in
+     the page, so the panels and the radar stay legible over it; #flash (6) still reads. */
+  #mpVig{position:fixed;inset:0;z-index:2;opacity:0;pointer-events:none;
+    background:radial-gradient(ellipse 78% 70% at 50% 50%,rgba(255,40,10,0) 52%,rgba(255,52,18,.40) 82%,rgba(190,18,4,.78) 100%)}
+  .mpTag{position:fixed;left:0;top:0;width:0;height:0;will-change:transform}
+  /* bottom:44px clears the 74 px lock reticle that frames the same jet */
+  .mpTag .bx{position:absolute;left:0;bottom:44px;transform:translateX(-50%);text-align:center;
+    white-space:nowrap}
+  .mpTag b{display:block;font-size:11px;letter-spacing:.14em;color:var(--c)}
+  .mpTag i{display:block;width:54px;height:4px;margin:2px auto 1px;background:rgba(0,0,0,.55);
+    border:1px solid rgba(255,255,255,.22)}
+  .mpTag s{display:block;height:100%;width:100%;background:var(--c)}
+  .mpTag em{font-style:normal;font-size:9.5px;letter-spacing:.12em;color:rgba(220,255,235,.72)}
+  .mpTag.hit b{color:#fff;text-shadow:0 0 8px #fff}
+  .mpTag .arw{display:none;position:absolute;left:0;top:-7px;width:0;height:0;
+    transform-origin:0 7px;border-top:7px solid transparent;border-bottom:7px solid transparent;
+    border-left:12px solid var(--c)}
+  .mpTag.edge .arw{display:block}
+  .mpTag.edge .bx{bottom:0;transform:translate(-50%,50%)}
+  #mpFeed{position:fixed;right:14px;top:118px;text-align:right}
+  #mpFeed div{margin-bottom:4px;padding:3px 8px;font-size:11px;letter-spacing:.12em;color:#eafff3;
+    background:rgba(4,14,9,.52);border-right:3px solid var(--c,#7ef0ac)}
+  #mpWarn{position:fixed;left:50%;top:36%;transform:translateX(-50%);display:none;padding:4px 12px;
+    font-size:13px;font-weight:700;letter-spacing:.22em;white-space:nowrap;color:#ffd9a0;
+    background:rgba(40,16,2,.62);border:1px solid rgba(255,190,120,.5)}
+  #mpWarn.on{display:block}
+  #mpBanner{position:fixed;left:0;right:0;top:28%;display:none;text-align:center}
+  #mpBanner.on{display:block}
+  #mpBig{font-size:clamp(34px,6vw,72px);font-weight:700;letter-spacing:.18em;padding-left:.18em;
+    color:#eafff3;text-shadow:0 3px 0 #0b2419,0 4px 18px rgba(0,0,0,.9),0 0 40px rgba(110,255,180,.35)}
+  #mpSmall{width:fit-content;margin:10px auto 0;padding:4px 12px 4px calc(12px + .30em);
+    font-size:12px;letter-spacing:.30em;color:#eafff5;background:rgba(2,10,7,.50);
+    text-shadow:0 0 10px rgba(0,0,0,.95)}
+  #mpSmall:empty{display:none}
+  #mpBanner.count #mpBig{font-size:clamp(60px,10vw,120px)}
+  #mpBanner.win #mpBig{color:#ffe2a0;text-shadow:0 3px 0 #2a1d05,0 0 44px rgba(255,210,120,.5)}
+  #mpBanner.lose #mpBig{color:#ffe2d6;text-shadow:0 3px 0 #2a0d07,0 0 44px rgba(255,90,50,.36)}
+  #mpBanner.long #mpBig{font-size:clamp(24px,4.4vw,54px);letter-spacing:.14em;padding-left:.14em}
+  #mpBanner.spec{top:auto;bottom:17%}
+  #mpBanner.spec #mpBig{font-size:15px;letter-spacing:.30em}
+  #mpBanner.spec #mpSmall{font-size:10px}
+
+  #__errlog{position:fixed;left:0;bottom:0;z-index:99;display:none;max-width:100%;
+    padding:4px 6px;background:rgba(30,0,0,.72);color:#ff7a7a;font:11px/1.35 monospace;
+    word-break:break-all}
+  body.dev #__errlog{display:block}
+</style>
+</head>
+<body>
+
+<!-- error sink FIRST, classic script, so even module-load failures are captured -->
+<script>
+window.__ERRS__ = [];
+function __logErr(m){ window.__ERRS__.push(String(m));
+  var e=document.getElementById('__errlog'); if(e) e.textContent = window.__ERRS__.join(' | '); }
+addEventListener('error', e => __logErr(e.message || e.error));
+addEventListener('unhandledrejection', e => __logErr('promise: ' + e.reason));
+</script>
+
+<div id="app"></div>
+<div id="ckFrame"></div>
+<div id="tint"></div>
+<div id="grade"></div>
+<!-- multiplayer: the zone's burn vignette — over the scene, UNDER the HUD (src/mp/zone.js) -->
+<div id="mpVig"></div>
+<div id="hud">
+  <div id="fps">-- FPS</div>
+  <div id="hudMain">
+    <!-- top-left: score + wave -->
+    <div class="pnl" id="hTL">
+      <div class="lbl">SCORE</div>
+      <div class="big" id="hScore">000000</div>
+      <div class="row"><span class="lbl">WAVE</span><span class="val" id="hWave">01</span>
+        <span class="tag" id="hWaveSt">STANDBY</span></div>
+    </div>
+
+    <!-- top-right: speed / altitude, tucked below the dev FPS line -->
+    <div class="pnl" id="hTR">
+      <div class="row"><span class="lbl">SPD</span><span class="val" id="hSpd">000</span><span class="lbl">KT</span></div>
+      <div class="row"><span class="lbl">ALT</span><span class="val" id="hAlt">0000</span><span class="lbl">FT</span></div>
+      <div class="row"><span class="tag" id="hAB">A/B</span></div>
+    </div>
+
+    <!-- bottom-left: hull integrity + flare load -->
+    <div class="pnl" id="hBL">
+      <div class="row"><span class="lbl">HULL</span><span class="val" id="hHp">100</span><span class="lbl">%</span></div>
+      <span class="bar"><i id="hHpFill"></i></span>
+      <div class="row"><span class="lbl">FLARES</span><span id="hFlares"></span></div>
+      <div class="row"><span class="lbl">J-TURN</span><span class="val" id="hJt">RDY</span></div>
+    </div>
+
+    <!-- bottom-centre: missile readiness + lock state -->
+    <div class="pnl" id="hWpn">
+      <div class="row"><span class="lbl">MSL</span><span class="bar grow"><i id="hMslFill"></i></span><span class="val" id="hMslTxt">RDY</span></div>
+      <div id="hLock" class="none">NO LOCK</div>
+    </div>
+
+    <!-- bottom-right: 3D-aware radar (canvas, so blips cost no layout) -->
+    <div class="pnl" id="hRadar">
+      <div class="row"><span class="lbl">RADAR</span><span class="lbl" id="hCon">0 CON</span></div>
+      <canvas id="hRadarCv"></canvas>
+    </div>
+
+    <div id="hWarn"></div>
+    <div id="hToast"></div>
+  </div>
+  <!-- 3D-anchored score popups; outside #hudMain so a kill scored on the frame
+       you die is still legible under the dimmed HUD -->
+  <div id="hudFx"></div>
+</div>
+<button id="hMute" type="button" aria-label="Toggle sound">SND ON</button>
+<div id="screens" class="on start">
+  <!-- start ─────────────────────────────────────────────── -->
+  <div class="scr" id="scStart">
+    <div class="kick">CARRIER AIR WING &middot; SORTIE BRIEF</div>
+    <div class="frame"><div class="scan"></div><h1>VAPOR STRIKE</h1></div>
+    <div class="sub">CLICK TO FLY</div>
+    <!-- shown only when a served page finds an arena server (src/mp/match.js) -->
+    <button id="mpOpen" type="button" style="display:none">MULTIPLAYER</button>
+    <!-- filled from the CONTROLS table in the INPUT section: one source of truth, so
+         the start screen and the pause card can never disagree about a binding -->
+    <div class="keys" id="keyStrip"></div>
+  </div>
+  <!-- game over ──────────────────────────────────────────── -->
+  <div class="scr" id="scOver">
+    <div class="kick crit">AIRCRAFT DOWN</div>
+    <h1 class="sm crit">MISSION FAILED</h1>
+    <div class="stats">
+      <div class="st"><span class="k">SCORE</span><span class="v" id="soScore">000000</span></div>
+      <div class="st hi"><span class="k">SESSION BEST</span><span class="v" id="soBest">000000</span></div>
+      <div class="st"><span class="k">WAVE</span><span class="v" id="soWave">01</span></div>
+      <div class="st"><span class="k">KILLS</span><span class="v" id="soKills">00</span></div>
+    </div>
+    <div class="badge" id="soBadge">NEW SESSION BEST</div>
+    <div class="sub">CLICK TO FLY AGAIN</div>
+  </div>
+  <!-- pause ──────────────────────────────────────────────── -->
+  <div class="scr" id="scPause">
+    <div class="kick">SIMULATION HELD</div>
+    <h1 class="sm">PAUSED</h1>
+    <div class="sub">PRESS P OR CLICK TO RESUME</div>
+    <!-- the pause card is where a pilot actually looks up a binding: the start-screen
+         strip is gone the moment they click to fly -->
+    <div class="ctrlgrid" id="ctrlGrid"></div>
+  </div>
+</div>
+<!-- multiplayer: the lobby card, then the in-match overlay (src/mp/). Both stay
+     hidden unless the MP section turns them on. -->
+<div id="mp">
+  <div class="card">
+    <div class="kick" id="mpKick">LAN ARENA &middot; LAST JET FLYING</div>
+    <h2>MULTIPLAYER</h2>
+    <div id="mpJoin">
+      <label for="mpName">CALLSIGN</label>
+      <div class="mpRow"><input id="mpName" maxlength="16" autocomplete="off" spellcheck="false">
+        <button id="mpJoinBtn" class="mpBtn" type="button">JOIN</button></div>
+      <!-- rooms: shown instead of the JOIN button when the server has them (body.mpr) -->
+      <div id="mpRooms">
+        <div class="mpRow"><button id="mpNew" class="mpBtn wide" type="button">CREATE A ROOM</button></div>
+        <div class="mpOr">OR JOIN A FRIEND</div>
+        <label for="mpCode">ROOM CODE</label>
+        <div class="mpRow"><input id="mpCode" maxlength="8" autocomplete="off" spellcheck="false">
+          <button id="mpCodeBtn" class="mpBtn" type="button">JOIN</button></div>
+      </div>
+    </div>
+    <div id="mpRoom" style="display:none">
+      <div id="mpInvite"><span>ROOM <b id="mpCodeOut"></b></span>
+        <button id="mpCopy" class="mpBtn ghost" type="button">COPY INVITE LINK</button></div>
+      <ul id="mpList"></ul>
+      <div class="mpRow"><button id="mpReady" class="mpBtn" type="button">READY</button></div>
+    </div>
+    <div id="mpMsg"></div>
+    <div class="mpRow"><button id="mpBack" class="mpBtn ghost" type="button">BACK</button></div>
+  </div>
+</div>
+<div id="mpHud">
+  <div id="mpTags"></div>
+  <div id="mpSide">
+    <div id="mpInfo"></div>
+    <div id="mpZone"><div class="lbl">ZONE<b id="mpZoneStg"></b></div><div id="mpZoneT"></div>
+      <div id="mpZoneD"><i id="mpZoneArw"></i><span id="mpZoneDT"></span></div></div>
+  </div>
+  <div id="mpFeed"></div>
+  <div id="mpWarn"></div>
+  <div id="mpBanner"><div id="mpBig"></div><div id="mpSmall"></div></div>
+</div>
+<div id="anyway"></div>
+<div id="phone"><div><p>VAPOR STRIKE needs a keyboard and a mouse.<br>Open this page on a computer to fly.</p>
+  <a href="#anyway">I have a keyboard, continue</a></div></div>
+<div id="flash"></div>
+<div id="__errlog"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+<!-- @@GAME_MODULE@@ -->
+</body>
+</html>

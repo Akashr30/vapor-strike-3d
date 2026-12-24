@@ -1,0 +1,7 @@
+node_modules/
+.backup/
+.wrangler/
+.DS_Store
+# built by npm run build
+dev.html
+cloud/public/

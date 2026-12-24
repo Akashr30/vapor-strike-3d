@@ -1,0 +1,10 @@
+// The second address of the public game: https://vapor-strike.pages.dev — same page, same rooms.
+// The Worker in ../wrangler.jsonc has to be deployed first: the rooms live there.
+{
+  "name": "vapor-strike",
+  "compatibility_date": "2026-10-01",
+  "pages_build_output_dir": "../public",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "MatchRoom", "script_name": "vapor-strike" }]
+  }
+}

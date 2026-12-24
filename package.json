@@ -1,0 +1,14 @@
+{
+  "name": "vapor-strike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check",
+    "test": "node --test cloud/room.test.mjs",
+    "deploy": "npm run build && npm test && cd cloud && npx wrangler@4 deploy && cd pages && npx wrangler@4 pages deploy --branch main --commit-dirty=true"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
