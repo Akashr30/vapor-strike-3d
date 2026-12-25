@@ -73,7 +73,7 @@ varying vec3 vRel;                                // from the middle of the mesh
 varying vec4 vSw;                                 // the swell's slope, cloud light, gust
 varying vec2 vCd;                                 // calm (land about), depth for the haze`;
   const VERT = `
-${seaShore.PARS}
+${seaShore.PARS}${seaShore.PULL}
 uniform sampler2D uWind;
 uniform vec2 uO[5];
 uniform vec2 uMid0;
@@ -100,6 +100,7 @@ void main() {
   vSw = vec4( sl, cloudLight( vec3( w.x, h, w.y ), 0.30 * ( natN( w * 0.013 ) - 0.5 ) ), smoothstep( 0.22, 0.78, gust ) );
   vCd = vec2( calm, -mv.z );
   gl_Position = projectionMatrix * mv;
+  gl_Position.z += seaPull( h, seaLift( w, calm ) );
 }`;
   const FRAG = `
 ${seaShore.PARS}
@@ -200,12 +201,14 @@ void main() {
   float spark = ( 0.02 + 0.98 * h2 * h2 * hf ) * exp( -dot( zh, zh ) / ( 2.0 * var ) ) / ( 6.2832 * var ) / ( 4.0 * hy * hy * ( max( V.y, 0.0 ) + 0.5 * sig + 0.04 ) );
   // ── near land (1): how deep it is here, and hills that stand before the sun
   float A = 1.0, hit = 0.0, edge = 1.0, dp = 40.0;
-  vec2 uv = seaUV( w ), g = vec2( -40.0, 0.0 );
+  vec2 uv = seaUV( w );
   float in1 = seaIn( w );
   bool coast = in1 > 0.0 && textureLod( seaGround, uv, 7.0 ).g > 0.002;
   if ( coast ) {
-    g = textureGrad( seaGround, uv, dx / ${f(seaShore.R * 2, 1)}, dy / ${f(seaShore.R * 2, 1)} ).rg;
-    dp = max( mix( 40.0, vRel.y - g.x, in1 ), 0.0 );
+    // (near the shore its height cut off at +8: from far off, a pixel's average of the whole one
+    //  is pulled up by the hills behind the beach)
+    vec4 g = textureGrad( seaGround, uv, dx / ${f(seaShore.R * 2, 1)}, dy / ${f(seaShore.R * 2, 1)} );
+    dp = mix( 40.0, vRel.y - mix( g.r, g.b, smoothstep( -13.5, -11.0, g.b ) ), in1 );
     float st = 14.0, hill = 0.0;
     for ( int k = 0; k < 7; k ++ ) {
       vec3 m = vec3( w.x, vRel.y, w.y ) + uNatSun * st;
@@ -248,16 +251,32 @@ void main() {
   }
   // ── near land (2)
   if ( coast ) {
+    // the waterline: cusps in the sand; and every wave runs a little way up it and slides back
+    float zone = natN( w * 0.0044 + 3.7 ), wob = natN( w * 0.055 + 11.0 ), lip = 0.0;
+    if ( dp < 3.0 ) {
+      float run = 0.0;
+      for ( int k = 0; k < 2; k ++ ) {
+        float u = fract( seaT * 0.075 + zone * 1.5 + 0.5 * float( k ) ) / 0.46;
+        float s = smoothstep( 0.0, 0.24, u ) * ( 1.0 - smoothstep( 0.24, 1.0, u ) );
+        run = max( run, s ); lip = max( lip, s * ( 1.0 - 0.5 * u ) );
+      }
+      dp += ( ( wob - 0.5 ) * 0.55 + ( natN( w * 0.19 + 5.0 ) - 0.5 ) * 0.22 + 0.42 * run * ( 0.45 + 0.9 * wob ) ) * ( 1.0 - smoothstep( 1.0, 3.0, dp ) );
+    }
+    dp = max( dp, 0.0 );
     // the body of the water: turquoise over a shelf, clear at the edge
     vec3 shoal = seaLit * vec3( 1.25, 1.75, 1.18 ) + vec3( 0.004, 0.020, 0.012 );
     water = mix( water, shoal, 0.90 * exp( -max( dp - 1.5, 0.0 ) * 0.115 ) );
     A = mix( 1.0 - exp( -dp * 0.34 ), 1.0, smoothstep( 7.0, 11.0, dp ) );
-    // the land mirrored: march the reflected ray over the height map
-    vec3 M = vec3( R.x, max( R.y * 0.75, 0.015 ), R.z );
+    // the land mirrored: march the reflected ray over the height map. Hills only: they are dark,
+    // while a beach is as bright as the sky. And off half the ripples' tilt: off the whole of
+    // it a hill came back as dark flecks, and in clear water they lay on the sand like dirt
+    vec3 M = reflect( -V, normalize( vec3( -0.5 * q.x, 1.0, -0.5 * q.y ) ) );
+    M.y = max( abs( M.y ) * 0.75, 0.015 );
     float st = 10.0;
     for ( int k = 0; k < 8; k ++ ) {
       vec3 m = vec3( w.x, vRel.y, w.y ) + M * st;
-      hit = max( hit, smoothstep( -3.0, 9.0, textureLod( seaGround, seaUV( m.xz ), 1.5 + 0.35 * float( k ) ).r - m.y ) );
+      float y = textureLod( seaGround, seaUV( m.xz ), 1.5 + 0.35 * float( k ) ).r;
+      hit = max( hit, smoothstep( -3.0 - 0.05 * st, 9.0 + 0.15 * st, y - m.y ) * smoothstep( 5.0, 13.0, y ) );
       st *= 1.62;
     }
     hit *= in1;
@@ -266,16 +285,24 @@ void main() {
       vec2 tx = vec2( 1.0 / 1024.0, 0.0 );
       float steep = length( vec2( textureLod( seaGround, uv + tx.xy, 0.0 ).r, textureLod( seaGround, uv + tx.yx, 0.0 ).r ) - textureLod( seaGround, uv, 0.0 ).r ) / 4.25;
       float rough = smoothstep( 0.22, 0.60, steep );
-      float zone = natN( w * 0.0105 + 3.7 ), wob = natN( w * 0.055 + 11.0 );
       float net = smoothstep( 0.30, 0.86, lace + 0.12 ), sf = 0.0;
+      // (a breaker goes by the lie of the bed, not by its every pit: off the depth itself its line
+      //  closed into a little white blob round each. And its foam trails some ten units behind it,
+      //  however flat the bed: by depth alone a level pocket between two beaches filled up white)
+      float b0 = textureLod( seaGround, uv, 2.6 ).b;
+      float lie = length( vec2( textureLod( seaGround, uv + 6.0 * tx.xy, 2.6 ).b, textureLod( seaGround, uv + 6.0 * tx.yx, 2.6 ).b ) - b0 ) / 25.5;
+      float db = mix( vRel.y - b0, dp, smoothstep( 0.12, 0.30, lie ) );        // (off a steep coast there is no room for it: the depth itself)
+      float thin = max( 1.25, 0.10 / max( lie, 0.012 ) ), some = smoothstep( 0.008, 0.034, lie );
+      float soft = min( dw, 1.5 );                    // (a line never thinner than a pixel, or from afar it is a row of dashes)
       for ( int k = 0; k < 2; k ++ ) {
-        float lap = fract( seaT * 0.075 + zone * 1.9 + 0.5 * float( k ) );
-        float dl = 4.4 * ( 1.0 - lap ) + ( wob - 0.5 ) * 1.5 * ( 1.0 - lap );
+        float lap = fract( seaT * 0.075 + zone * 1.5 + 0.5 * float( k ) );
+        float dl = 4.4 * ( 1.0 - lap ) + ( wob - 0.5 ) * 0.9 * ( 1.0 - lap );
         float ride = smoothstep( 0.02, 0.30, lap ) * ( 1.0 - smoothstep( 0.90, 1.0, lap ) );
-        sf = max( sf, ride * smoothstep( dl - 0.16, dl + 0.06, dp ) * exp( -max( dp - dl, 0.0 ) * 1.25 ) * mix( 1.0, net, clamp( ( dp - dl ) * 3.0, 0.0, 0.85 ) ) );
+        sf = max( sf, ride * smoothstep( dl - 0.16 - soft, dl + 0.06 + 0.5 * soft, db ) * exp( -max( db - dl, 0.0 ) * thin ) * mix( 1.0, net, clamp( ( db - dl ) * 3.0, 0.0, 0.85 ) ) );
       }
-      sf *= 0.35 + 0.65 * smoothstep( 0.30, 0.70, natN( w * 0.017 + 21.0 ) );
-      sf = max( sf, ( 1.0 - smoothstep( 0.06, 0.50 + 0.5 * wob, dp ) ) * ( 0.55 + 0.45 * net ) );
+      sf *= some * ( 0.35 + 0.65 * smoothstep( 0.30, 0.70, natN( w * 0.017 + 21.0 ) ) );
+      // (the edge itself: white while a wave runs up, only a trace of it as the water slides back)
+      sf = max( sf, ( 1.0 - smoothstep( 0.05, 0.26 + 0.42 * wob * ( 0.4 + lip ) + soft, dp ) ) * ( 0.16 + 0.84 * lip ) * ( 0.45 + 0.55 * net ) );
       sf = max( sf, rough * ( 1.0 - smoothstep( 0.4, 5.5, dp ) ) * net * 0.95 );
       // (far off the whole of it is thinner than a pixel: an even pale edge, or it comes out as dots)
       sf = mix( sf, 0.42 * ( 1.0 - smoothstep( 0.1, 1.0 + dw, dp ) ), smoothstep( 0.35, 1.3, dw ) );

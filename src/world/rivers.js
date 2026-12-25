@@ -7,9 +7,9 @@ import { camera, renderer, scene } from '../render/renderer.js';
 import { SUN_DIR, skyMat, sunLight } from '../render/sky.js';
 import { NATURE, natNoise, natQuiet, natRng } from './nature.js';
 import { HAZE_U } from './haze.js';
-import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT } from './ocean.js';
+import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, seaShore } from './ocean.js';
 import { islMat } from './world.js';
-import { TER_C, TER_CC, TER_CFLOOR, TER_CW1, TER_HOLE0, TER_HOLE1, TER_K, TER_NI, TER_NO, TER_R, _terOX, _terOZ, terGorge, terGorgeNoise, terPosA, terSplitBC, terrainElev } from './terrain.js';
+import { TER_C, TER_CC, TER_CFLOOR, TER_CW1, TER_HOLE0, TER_HOLE1, TER_K, TER_NI, TER_NO, TER_R, _terOX, _terOZ, terCut, terDrawnElev, terGorge, terGorgeNoise, terPosA, terSplitBC, terrainElev } from './terrain.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: RIVERS — water on the canyon floors  (order 35, NATURE only)
@@ -58,6 +58,10 @@ import { TER_C, TER_CC, TER_CFLOOR, TER_CW1, TER_HOLE0, TER_HOLE1, TER_K, TER_NI
 // Where the core has to climb over the bed it runs fast and breaks white (RAPIDS).
 // Far away (the coarse ring) the river is a soft ribbon draped on the bed instead,
 // faded out with distance, so it never reads as hard-edged blue polygons.
+//
+// THE MOUTH. Near the shore the drawn bed is cut down through the beach (terrain.js
+// terDrawnElev, terCut). There the water lies level in the cut, RV_MOUTH_D over its bed,
+// sinks with it to the sea, and thins away over water that has already taken over.
 //
 // UPLOADS. The sheet moves with the terrain's snap, so every lattice vertex holds a
 // new world point after each one. But only the wet cells are drawn — a few hundred of
@@ -114,6 +118,7 @@ const RV_CORE_M = 1.6;               // …and over the smoothed bed
 const RV_CORE_RUN0 = 1.5 * TER_C, RV_CORE_RUN1 = 2.5 * TER_C;
 const RV_CORE_EDGE = 2.5;            // the core's outline: soft over this many units either side
 const RV_MOUTH = 0.5;                // water line at a sea vertex: under the swell, not over it
+const RV_MOUTH_D = 1.9;              // …and in the cut to the sea: this far over its bed
 // the coarse ring (816+ units out): a ribbon draped this far over the drawn bed, its
 // edge softened over this many units either side, faded out with distance from the jet
 const RV_DRAPE = 1.0;
@@ -199,6 +204,8 @@ if (NATURE) {
       cE: new Float32Array(RV_CN * RV_CN), cG: new Float32Array(RV_CN * RV_CN),
       cB: new Float32Array(RV_CN * RV_CN), cL: new Float32Array(RV_CN * RV_CN),
       cFx: new Float32Array(RV_CN * RV_CN), cFz: new Float32Array(RV_CN * RV_CN),
+      // the cut to the sea: its water line, and how much of a cut there is (0..1)
+      cM: new Float32Array(RV_CN * RV_CN), cK: new Float32Array(RV_CN * RV_CN),
       // distance to the centre line, core half-width, the width the river shows from afar
       cD: new Float32Array(RV_CN * RV_CN), cH: new Float32Array(RV_CN * RV_CN),
       cV: new Float32Array(RV_CN * RV_CN),
@@ -280,7 +287,7 @@ if (NATURE) {
       roughness: 1, metalness: 0, fog: true,
       transparent: true, depthWrite: false,
     });
-    rvMat.customProgramCacheKey = () => 'vs-rivers-2';
+    rvMat.customProgramCacheKey = () => 'vs-rivers-3';
     rvMat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, HAZE_U, rvU);
       sh.vertexShader = sh.vertexShader
@@ -291,10 +298,14 @@ attribute vec4 rvEdge;
 varying vec4 vRv;
 varying vec2 vRvF;
 varying vec4 vRvE;
-varying vec3 vRvP;`)
+varying vec3 vRvP;${seaShore.PULL}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 vRv = rvData; vRvF = rvFlow; vRvE = rvEdge;
-vRvP = ( modelMatrix * vec4( position, 1.0 ) ).xyz;`);
+vRvP = ( modelMatrix * vec4( position, 1.0 ) ).xyz;`)
+        // (as far in front of its bed as the sea is near land, and a little more: at the mouth it
+        //  thins away OVER the sea's surface)
+        .replace('#include <project_vertex>', `#include <project_vertex>
+gl_Position.z += seaPull( vRvP.y, 1.6 );`);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
 uniform float rvTime;
@@ -439,9 +450,10 @@ vec3 rvSky( vec3 d ) {
     function rvSample(R, ix, iz, s) {
       const x = ix * R.step, z = iz * R.step;
       R.cIX[s] = ix; R.cIZ[s] = iz;
-      const e = terrainElev(x, z), g = terGorge(x, z);
-      R.cE[s] = e; R.cG[s] = g;
-      if (g < RV_G0 * 0.8 || e < 0) {
+      // (the bed as it is DRAWN: past the field's shoreline it runs on down a beach)
+      const e = terDrawnElev(x, z), g = terGorge(x, z);
+      R.cE[s] = e; R.cG[s] = g; R.cM[s] = terCut[0] + RV_MOUTH_D; R.cK[s] = terCut[1];
+      if (g < RV_G0 * 0.8 || e < -14) {
         R.cB[s] = 0; R.cL[s] = RV_LOW; R.cFx[s] = 0; R.cFz[s] = 0;
         R.cD[s] = 1e9; R.cH[s] = 0; R.cV[s] = 0; R.cS[s] = RV_FAR_S; R.cW[s] = 0;
         return;
@@ -505,9 +517,9 @@ vec3 rvSky( vec3 d ) {
       const coarse = R === RC;
       for (let j = 0; j < R.n1; j++) for (let i = 0; i < R.n1; i++) {
         const ix = gx0 + i - R.h, iz = gz0 + j - R.h, s = slot(ix, iz), q = R.v0 + j * R.n1 + i;
-        const g = R.cG[s], e = R.cE[s];
+        const g = R.cG[s], e = R.cE[s], ck = R.cK[s], cm = R.cM[s];
         let lv = R.cL[s], mr = 0, mb = 0, mo = 0, e0 = 0, e1 = 0, kg = 0, bank = R.cB[s], tr0 = NaN;
-        if (g > RV_G0 && e > 0) {
+        if (g > RV_G0 && (e > 0 || ck > 0)) {
           let m = smoothstep(RV_G0, RV_G1, g);
           // the coarse ring's outer rows are SUNK into the haze by terBuild (the rim
           // fade starts at 0.80 of TER_R), so its bed there is no longer terrainElev:
@@ -523,6 +535,7 @@ vec3 rvSky( vec3 d ) {
             // far: the ribbon the river's real width, its edge drawn by the shader; the
             // record keeps the coverage of that width over this vertex's cell
             const cv = R.cV[s];
+            if (ck > 0) m *= 1 - ck * (1 - smoothstep(RV_LOW0, RV_LOW1, cm));
             mb = m; e0 = cv - RV_FAR_EDGE; e1 = cv + RV_FAR_EDGE;
             mr = m * Math.max(0, Math.min(1, (cv - dc) / R.step + 0.5));
           } else if (m > 0) {
@@ -551,6 +564,7 @@ vec3 rvSky( vec3 d ) {
             kg = Math.max(k, (1 - cf) * (1 - smoothstep(hc * 1.15 + RV_CORE_RUN0, hc * 1.15 + RV_CORE_RUN1, dc)));
             const core = Math.max(e + RV_CORE_D, mean + RV_CORE_M);
             if (kg > 0 && core > lv) lv += (core - lv) * kg;
+            if (ck > 0) lv += (cm - lv) * ck;      // (in the cut to the sea: level from bank to bank)
             mb = m * smoothstep(RV_LOW0, RV_LOW1, lv);
             mo = mb * cf;
             mr = mb * (k + (1 - k) * cf);
@@ -560,7 +574,7 @@ vec3 rvSky( vec3 d ) {
         // outside the river the line stays under the bed, so a quad shared with a wet
         // vertex is cut at a waterline instead of tilting a faded sheet up into the air;
         // out at sea it sits just under the swell, so the mouth runs out level into it
-        if (e <= 0) lv = RV_MOUTH;
+        if (e <= 0 && !(ck > 0)) lv = RV_MOUTH;
         else if (mo <= 0 && kg <= 0 && lv > e - 0.5) lv = e - 0.5;   // (far ring: draped below)
         wL[q] = lv; wM[q] = mr; wB[q] = mb; wO[q] = mo;
         wS[q] = R.cS[s]; wE0[q] = e0; wE1[q] = e1; wW[q] = R.cW[s]; wH[q] = bank; wT[q] = tr0;
@@ -596,9 +610,17 @@ vec3 rvSky( vec3 d ) {
         const k = 1 + RV_RAPID_K * Math.min(1, fall / RV_RAPID_S) * smoothstep(RV_CALM, RV_CALM + 9, wE[q]);
         fx *= k; fz *= k;
       }
+      // (the depth it is COLOURED by turns into the far ribbon's before the rings meet, or a
+      //  straight line lay across the river there, green on this side of it and blue on that)
+      let d = RV_FAR_DEPTH;
+      if (R === RF) {
+        d = wL[q] - wE[q];
+        const h = N1 >> 1, u = Math.max(Math.abs(i - h), Math.abs(j - h)) / h;
+        if (d > 0) d += (RV_FAR_DEPTH - d) * smoothstep(0.55, 1, u);
+      }
       const B = dVB, o = v * RV_STRIDE;
       B[o] = rvLX[q]; B[o + 1] = wL[q]; B[o + 2] = rvLZ[q];
-      B[o + 3] = R === RC ? RV_FAR_DEPTH : wL[q] - wE[q];
+      B[o + 3] = d;
       B[o + 4] = wB[q]; B[o + 5] = wO[q]; B[o + 6] = Math.max(0, wH[q] - wL[q]);
       B[o + 7] = fx; B[o + 8] = fz;
       B[o + 9] = wS[q]; B[o + 10] = wE0[q]; B[o + 11] = wE1[q]; B[o + 12] = wW[q];

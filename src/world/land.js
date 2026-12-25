@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { clamp01, lerp, smoothstep } from '../core/math.js';
 import { renderer } from '../render/renderer.js';
 import { SUN_DIR } from '../render/sky.js';
-import { FOREST_E1, NATURE, TREELINE, forestDensity, natNoise, natQuiet } from './nature.js';
+import { FOREST_E1, NATURE, TREELINE, forestDensity, forestGlade, natNoise, natQuiet } from './nature.js';
 import { HAZE_U } from './haze.js';
 import { LAND_TEX, natBake } from './landArt.js';
+import { seaShore } from './ocean.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: LAND — what the ground is made of, and how the sun reaches it (NATURE only)
@@ -122,7 +123,11 @@ function natGround(x, z, e, hb, slope, dx, dz, g, top, fs) {
   o[0] = cr * m; o[1] = cg * m; o[2] = cb * m;
   o[3] = rk * (0.55 + 0.45 * gw);
   o[4] = clamp01((e - snl) / 26 + 0.5 + (0.45 - slope) * 0.35) || -sd;
-  o[5] = rk; o[6] = Math.min(1, fd * 1.25) * b1; o[7] = lerp(tn, 0.95, gw);
+  o[5] = rk;
+  // (the far canopy: only where the planter does put trees, so not in a stand's clearings and
+  //  not on a canyon's flat floor. On bare ground a low sun made black stripes of it)
+  o[6] = fd > 0 ? Math.min(1, fd * 1.25) * b1 * forestGlade(x, z) * (1 - smoothstep(0.80, 0.97, g) * (1 - smoothstep(24, 34, e))) : 0;
+  o[7] = lerp(tn, 0.95, gw);
 }
 
 // ─────────────────────── what blocks the sun ───────────────────────
@@ -229,7 +234,20 @@ varying vec4 vNat;
 varying vec4 vMat;
 varying vec3 vNatW;
 varying float vCloud;
-${NOISE_GLSL}${CLOUD_GLSL}
+${NOISE_GLSL}${CLOUD_GLSL}${seaShore ? `${seaShore.PARS}
+/* The shade that hills throw on OTHER land. The painter's horizon knows only the land it
+   stands on: where an island lies against the mainland, one's beach was sunlit right up to
+   the line where the other's lay in shade. The sea's height map (shore.js) has both. */
+float landShade( vec3 p ) {
+  float k = ( 1.0 - smoothstep( 14.0, 40.0, p.y ) ) * seaIn( p.xz ), t = 0.0, st = 30.0;
+  if ( k <= 0.0 ) return 0.0;
+  vec2 s = normalize( uNatSun.xz + vec2( 1e-5, 0.0 ) );
+  for ( int i = 0; i < 6; i ++ ) {
+    t = max( t, ( textureLod( seaGround, seaUV( p.xz + s * st ), 1.0 + 0.5 * float( i ) ).r - p.y - 2.5 - 0.03 * st ) / st );
+    st *= 1.75;
+  }
+  return t * k;
+}` : ''}
 `;
 const LAND_PARS = `varying vec4 vNat;
 varying vec4 vMat;
@@ -333,7 +351,7 @@ const LAND_COLOR = `
   }
   // ── the wet foot of the land: dark and shining where the sea has just been
   float wet = ( 1.0 - smoothstep( 0.5, 2.7, vNatW.y + ( g2.z - 0.5 ) * 1.6 ) );
-  col *= mix( 1.0, 0.60, wet ); landRough = mix( landRough, 0.66, wet * 0.9 );
+  col *= mix( 1.0, mix( 0.62, 0.78, rk ), wet ); landRough = mix( landRough, 0.66, wet * 0.9 );
   diffuseColor.rgb = diffuse * col;
   landN = N; landAO = ao;
   // ── and the sun: hills, clouds, trees
@@ -343,10 +361,11 @@ const LAND_COLOR = `
 /** Turn mat (world.js islMat, shared by the islands and the mainland) into the land. */
 function landMaterial(mat) {
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, HAZE_U, LAND_TEX, SUN_U, { uNatSnow: NAT_SNOW_U });
+    Object.assign(sh.uniforms, HAZE_U, LAND_TEX, SUN_U, seaShore.U, { uNatSnow: NAT_SNOW_U });
     sh.vertexShader = LAND_VERT + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       vNat = aNat; vMat = aMat;
       vNatW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+      vMat.w = max( vMat.w, landShade( vNatW ) );
       // (a cloud's shadow is softer than the ground's vertices are apart: worked out here)
       vCloud = cloudLight( vNatW, 0.30 * ( natN( vNatW.xz * 0.013 ) - 0.5 ) );`);
     sh.fragmentShader = LAND_PARS + sh.fragmentShader

@@ -71,7 +71,7 @@ import { INPUT } from './player/input.js';
 import { NATURE, forestDensity } from './world/nature.js';
 import { LF_EL, LF_OCC, _flFade, _flOccF, flareCloudCover, sunFlare } from './render/lensFlare.js';
 import { CLD_N, ISL_N, ISL_VIS, TOD_KEYS, TOD_PERIOD, applyTod, cldDist, cldDraw, cldRecycle, cldW, cldX, cldY, cldZ, clouds, isl, islBuild, islCull, islRecycle, islRenderedY, islSlopeAt, islandHeightAt, islands } from './world/world.js';
-import { TER_C, TER_CC, TER_CFLOOR, TER_LOW_AGL, TER_LOW_GRACE, TER_LOW_PTS, TER_LOW_SPD, TER_NI, TER_NO, TER_PEN_KILL, TER_PUSH, TER_R, TER_STAGE_STATS, TER_WARN, WARN_TER, _terOX, _terOZ, groundHeightAt, terBuild, terGorge, terMesh, terPosA, terRenderedY, terSlopeAt, terSolidAt, terSplitBC, terrainElev, terrainHeightAt } from './world/terrain.js';
+import { TER_C, TER_CC, TER_CFLOOR, TER_LOW_AGL, TER_LOW_GRACE, TER_LOW_PTS, TER_LOW_SPD, TER_NI, TER_NO, TER_PEN_KILL, TER_PUSH, TER_R, TER_STAGE_STATS, TER_WARN, WARN_TER, _terOX, _terOZ, groundHeightAt, terBuild, terDrawnElev, terGorge, terMesh, terPosA, terRenderedY, terSlopeAt, terSolidAt, terSplitBC, terrainElev, terrainHeightAt } from './world/terrain.js';
 import { CV_ACC, CV_AHEAD, CV_ARM_T, CV_CAT_X, CV_CAT_Z0, CV_CAT_Z1, CV_DECK_Y, CV_FLY_ALT, CV_FLY_PTS, CV_FLY_R, CV_ISL_TOP, CV_LAUNCH_ON, CV_RECY, CV_T1, CV_T2, CV_T3, CV_V_END, _catPhase, _catT, _cvArmT, _cvFlyDone, _cvSolid, carrier, catapultStart, cvAir, cvDepthAt, cvFlyby, cvHeightAt, cvMats, cvPark, cvPlace, cvPlaceAhead, cvPlaceUnder, cvResetRun, cvSetOnDeck, cvSnap, cvWakeStep } from './world/carrier.js';
 import { BAR_A_FULL, BAR_W, E_MAX_ALIVE, faceQuat, healthBars, spawnEnemy } from './enemies/enemies.js';
 import { nextWave, startWave, waveEnemyCount } from './enemies/waves.js';
@@ -190,7 +190,7 @@ if (G.dev) window.__DEV = {
   HUD, drawRadar, RAD_RANGE, RAD_ELEV,
   // terrain: the field itself, plus the handles a probe needs to compare the
   // rendered mesh against it and to read the latched warning
-  terrainElev, terrainHeightAt, groundHeightAt, terGorge, terSolidAt, terBuild, terMesh,
+  terrainElev, terDrawnElev, terrainHeightAt, groundHeightAt, terGorge, terSolidAt, terBuild, terMesh,
   terOrigin: () => ({ x: _terOX, z: _terOZ }),
   terMeshHeight: (i, j) => terPosA[(j * (TER_NI + 1) + i) * 3 + 1],
   terGeoPos: () => terPosA,

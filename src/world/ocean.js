@@ -186,13 +186,24 @@ const seaShore = NATURE ? (() => {
   float seaLap( vec2 w ) { return 0.30 * sin( seaT * 0.62 + w.x * 0.013 - w.y * 0.009 ); }
   vec2 seaUV( vec2 w ) { return ( w - seaGC ) / ${(GROUND_R * 2).toFixed(1)} + 0.5; }
   float seaIn( vec2 w ) { vec2 e = abs( w - seaGC ); return 1.0 - smoothstep( ${(GROUND_R * 0.80).toFixed(1)}, ${(GROUND_R * 0.95).toFixed(1)}, max( e.x, e.y ) ); }
-  /* how much the swell is laid flat at w, r units from the middle of the sea: how much
-     land is about, over an area no smaller than that ring's own cells (a coarse far cell
-     must not carry the swell of its open end over a beach) */
+  /* how much the swell is laid flat at w, r units from the middle of the sea: how much land
+     is about, and how shallow the water is, whichever says more. (A swell runs out of height
+     as it runs out of depth. Over a shelf it did not, and every trough laid the sea bed bare:
+     a patch of sand in a ring of surf, there for a second and gone.) Asked over an area no
+     smaller than that ring's own cells: a coarse far cell must not carry the swell of its
+     open end over a beach. */
   float seaCalm( vec2 w, float r ) {
     float l = clamp( log2( max( r * 0.10, 46.0 ) / 4.25 ), 3.0, 8.0 );
-    return smoothstep( 0.0, 0.26, textureLod( seaGround, seaUV( w ), l ).g ) * seaIn( w );
-  }`;
+    vec4 g = textureLod( seaGround, seaUV( w ), l );
+    return max( smoothstep( 0.0, 0.26, g.g ), smoothstep( -13.6, -7.5, g.b ) ) * seaIn( w );
+  }
+  /* The waterline is a curve in the map; the land's mesh can only cut the water in straight
+     pieces. So near land the water is drawn a little in front of where it lies (as far as if
+     it stood this much higher), and the map alone says where it ends. */
+  float seaLift( vec2 w, float calm ) { vec2 e = abs( w - seaGC ); return calm * mix( 1.0, 5.0, smoothstep( 770.0, 850.0, max( e.x, e.y ) ) ); }`;
+  // …and what that adds to gl_Position.z, for a point at height y (vertex shaders only)
+  const PULL = `
+  float seaPull( float y, float lift ) { float k = min( lift / max( cameraPosition.y - y, 2.0 ), 0.4 ); return projectionMatrix[ 3 ][ 2 ] * k / ( 1.0 - k ); }`;
   /**
    * Make something flat that lies on seaHeight() (a wake, the jet's shadow) lie on the
    * DRAWN surface instead: the swell as it calms near land, and with `land` the ground
@@ -202,7 +213,7 @@ const seaShore = NATURE ? (() => {
     mat.customProgramCacheKey = () => 'vs-ride' + lift + land;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, HAZE_U, U);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>${PARS}`)
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>${PARS}${PULL}`)
         .replace('#include <project_vertex>', `vec4 rW = modelMatrix * vec4( transformed, 1.0 );
   float rC = seaCalm( rW.xz, length( rW.xz - seaGC ) );
   if ( rW.y < 10.0 ) rW.y = ( rW.y - ${lift.toFixed(2)} ) * seaSwell( rW.xz ) + ${lift.toFixed(2)};   // (higher up it lies on the flight deck)
@@ -211,12 +222,12 @@ const seaShore = NATURE ? (() => {
   vec4 mvPosition = viewMatrix * rW;
   gl_Position = projectionMatrix * mvPosition;
   // (its depth is pulled toward the eye: between two of its corners the water may stand
-  //  higher than the strip, and would cut a dark hole in it)
-  { vec4 rN = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( ${land ? '2.5' : '7.0'} / max( length( mvPosition.xyz ), 1.0 ), 0.5 ) ), 1.0 ); gl_Position.z = rN.z / rN.w * gl_Position.w; }`);
+  //  higher than the strip, and would cut a dark hole in it; near land as far as the water is, too)
+  { vec4 rN = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( ${land ? '2.5' : '7.0'} / max( length( mvPosition.xyz ), 1.0 ), 0.5 ) ), 1.0 ); gl_Position.z = rN.z / rN.w * gl_Position.w + seaPull( rW.y, seaLift( rW.xz, rC ) ); }`);
     };
   };
   // `step` is set by waves.js once it draws the sea: the loop below then has nothing to do
-  return { U, PARS, R: GROUND_R, ride, step: null };
+  return { U, PARS, PULL, R: GROUND_R, ride, step: null };
 })() : null;
 
 // four crossed swells + a short chop that fades out with distance (cheap LOD, and

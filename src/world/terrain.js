@@ -10,12 +10,14 @@ import { seaHeight } from './ocean.js';
 import { INPUT } from '../player/input.js';
 import { TURN_RATE } from '../player/flight.js';
 import { _ckOn } from '../camera/camera.js';
-import { NATURE, natNoise, natQuiet } from './nature.js';
-import { NAT_G, SUN_HX, SUN_HZ, natGround, natRot } from './land.js';
+import { NATURE, natQuiet } from './nature.js';
+import { NAT_G, SUN_HX, SUN_HZ, natGround } from './land.js';
 import { CLD_N, C_ISL_GRASS, C_NAT_SUNROCK, C_ISL_ROCK, C_ISL_SAND, C_ISL_SCREE, C_ISL_VEG, ISL_N, ISL_SPAWN0, ISL_SPAWN1, cldDraw, cldRecycle, islCull, islMat, islPaintStep, islRecycle, islandHeightAt } from './world.js';
 // names an earlier module needs at run time (see core/late.js)
 provide({
   get _terLive() { return _terLive; },
+  get terDrawnElev() { return terDrawnElev; },
+  get terPaintAt() { return terPaintAt; },
   get groundHeightAt() { return groundHeightAt; },
   get terrainHeightAt() { return terrainHeightAt; },
 });
@@ -137,29 +139,141 @@ function terrainElev(x, z) {
 // of card. The field cannot change (it is solid), so only what is DRAWN past its edge
 // does: the ground carries on from that same +4, down over a beach, through the
 // waterline and out along a shelf that fades from turquoise to deep water. It is a skin
-// that only ever falls, and nothing but the mesh and the sea's shading reads it.
-//   x: how far past the shoreline (in the field's own "inland" units, ~600 world units
-//      to 1), y: the ground's height there
-const TER_BEACH = [[0, 4], [0.016, 2.5], [0.034, 0.9], [0.058, -0.9], [0.10, -3.2], [0.19, -7.5], [0.34, -14], [0.60, -TER_DEEP]];
-/** How rocky the coast is at a world point: 0 a beach, 1 a broken ledge into deep water. */
-function terCrag(x, z) { return smoothstep(0.54, 0.66, natRot(x, z, 520, 0.545, 0.838, 131)); }
-/** terrainElev(), with the drawn foreshore in place of the wall. */
+// that only ever falls, and only what is drawn reads it: the mesh, the river, the sea's
+// shading, and the shores of islands that lie against the mainland.
+//
+// It is measured in world units from the field's shoreline, and it falls ALL the way: every
+// bump in it is a sandbar with its own white outline, and one finer than the mesh's cells is
+// a corner in the waterline. Only how wide the beach is changes, slowly, along the coast.
+//   x: how far out from the shoreline, y: the ground's height there
+const TER_BEACH = [[0, 4], [10, 2.8], [20, 1.35], [29, 0], [44, -1.6], [66, -3.5], [98, -6.2], [140, -10], [200, -18], [290, -TER_DEEP]];
+const TER_OUT = 300;         // …and past this it is all seafloor
+const _TG = [0, 0, 0];
+/** terNoise() and its slope: value, d/dx, d/dz into _TG. */
+function terNoiseG(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = terHash(xi, zi), b = terHash(xi + 1, zi) - a, c = terHash(xi, zi + 1) - a, k = terHash(xi + 1, zi + 1) - a - b - c;
+  _TG[0] = a + b * u + c * v + k * u * v;
+  _TG[1] = 6 * fx * (1 - fx) * (b + k * v); _TG[2] = 6 * fz * (1 - fz) * (c + k * u);
+}
+/** The coast mask, less its shoreline value: + inland. Its slope over the ground goes into _TG[1..2]. */
+function terMaskG(x, z) {
+  const X = x + TER_OX, Z = z + TER_OZ, k = TER_MS * 2.35;
+  terNoiseG(X * TER_MS, Z * TER_MS);
+  const m = 0.70 * _TG[0], gx = 0.70 * TER_MS * _TG[1], gz = 0.70 * TER_MS * _TG[2];
+  terNoiseG(X * k + 11.7, Z * k + 5.3);
+  _TG[1] = gx + 0.30 * k * _TG[1]; _TG[2] = gz + 0.30 * k * _TG[2];
+  return m + 0.30 * _TG[0] - TER_COAST;
+}
+/**
+ * How far a point lies from the field's shoreline, in world units: + out at sea, - inland
+ * (TER_OUT at most). Out at sea it WALKS to the shore down the mask's slope: the mask over
+ * its slope alone is a distance only where that slope is even, and where it is not, the sea
+ * bed came up again as sandbars.
+ */
+function terShoreDist(x, z) {
+  let px = x, pz = z, m = terMaskG(x, z);
+  if (m >= 0) return -Math.min(TER_OUT, m / (Math.hypot(_TG[1], _TG[2]) || 1e-9));
+  for (let k = 0; k < 4; k++) {
+    const l = Math.hypot(_TG[1], _TG[2]) || 1e-9, d = Math.max(-TER_OUT, Math.min(TER_OUT, -m / l));
+    px += _TG[1] / l * d; pz += _TG[2] / l * d;
+    if (k === 0 && d >= TER_OUT) return TER_OUT;
+    if (k < 3) m = terMaskG(px, pz);
+  }
+  return Math.min(TER_OUT, Math.hypot(px - x, pz - z));
+}
+/** What kind of shore: 0 a sand beach, 1 the meadow comes down to a narrow strip of it. */
+function terGreen(x, z) { return smoothstep(0.50, 0.68, terNoise(x / 640 - 5.2, z / 640 + 1.3)); }
+/** How wide the foreshore is there, as a factor. */
+function terWide(x, z) { return (0.80 + 0.62 * terNoise(x / 430 + 3.1, z / 430 - 7.7)) * (1 - 0.40 * terGreen(x, z)); }
+// WHERE A RIVER MEETS THE SEA. The gorge runs on to the coast and ends there with its wall, so
+// a river stopped dead on the sand, 4 units up. Near the shore its bed is therefore cut down
+// through the beach: TER_MB under the sea at the shoreline, rising inland until it meets the
+// natural ground. The sea fills the cut, and the river (rivers.js) comes down to meet it.
+const TER_MB = -2.6, TER_MI = 0.045, TER_MO = 0.03;   // the bed there; its rise inland, its fall outward, per unit
+const TER_MW0 = 6, TER_MW1 = 48;                      // flat this far from the centre line, the banks' tops this far
+const TER_MR0 = 130, TER_MR1 = 270;                   // whole up to here inland, gone here
+// [the bed on the centre line, how much of the cut there is at that place along the river],
+// as the last call of terDrawnElev() left them: the river's water line is worked out from it
+const terCut = [0, 0];
+/** terrainElev(), with the drawn foreshore in place of the wall, and the river's mouth in it. */
 function terDrawnElev(x, z) {
   const e = terrainElev(x, z);
-  if (e > 0) return e;
-  const X = x + TER_OX, Z = z + TER_OZ;
-  const m = 0.70 * terNoise(X * TER_MS, Z * TER_MS)
-          + 0.30 * terNoise(X * TER_MS * 2.35 + 11.7, Z * TER_MS * 2.35 + 5.3);
-  if (m > TER_COAST) return e;                   // a pool behind the shore: its own bed
-  const cr = terCrag(x, z);
-  let d = (TER_COAST - m) * TER_SH_K * (1 + 2.2 * cr) * (0.72 + 0.56 * natNoise(x / 87, z / 87, 137)), k = 1;
-  while (k < TER_BEACH.length - 1 && TER_BEACH[k][0] < d) k++;
-  const a = TER_BEACH[k - 1], b = TER_BEACH[k];
-  let y = lerp(a[1], b[1], Math.min(1, (d - a[0]) / (b[0] - a[0])));
-  // low bars and hollows on a beach, blocks and gaps on a ledge; none of it at the edge
-  y += Math.min(1, d * 40) * ((0.9 + 2.6 * cr) * (natRot(x, z, 31, 0.8, 0.6, 139) - 0.5) * 2);
-  return y < 4 ? y : 4;
+  terCut[1] = 0;
+  if (e >= 20) return e;
+  const D = terShoreDist(x, z);
+  let y = e;
+  if (D <= 0) {
+    // (inland the field's own bumps reach under sea level here and there: sand fills those,
+    //  or each would be a pool with a surf of its own)
+    if (e < 4) { const q = Math.max(1 - Math.abs(e - 3), 0); y = Math.max(e, 3) + q * q * 0.25; }
+  } else {
+    const d = D / terWide(x, z);
+    let k = 1;
+    while (k < TER_BEACH.length - 1 && TER_BEACH[k][0] < d) k++;
+    const a = TER_BEACH[k - 1], b = TER_BEACH[k];
+    y = lerp(a[1], b[1], Math.min(1, (d - a[0]) / (b[0] - a[0])));
+  }
+  const bed = TER_MB - (D > 0 ? TER_MO : TER_MI) * D;
+  if (D < -TER_MR1 || D >= TER_OUT || y <= bed) return y;
+  terNoiseG((x + TER_OX) * TER_CS + 7.3, (z + TER_OZ) * TER_CS + 2.1);
+  const c = Math.abs(_TG[0] - 0.5) / (TER_CS * Math.hypot(_TG[1], _TG[2]) || 1e-9);
+  if (c >= TER_MW1 * 2) return y;
+  const w = (1 - smoothstep(TER_MR0, TER_MR1, -D)) * (1 - smoothstep(12, 20, y));
+  terCut[0] = bed; terCut[1] = w * smoothstep(0, 1.5, y - bed);
+  return y + (bed - y) * w * (1 - smoothstep(TER_MW0, TER_MW1, c));
 }
+// The same foreshore on the GPU (shore.js draws the sea's height map with it): terShoreY(l, c, y)
+// = the drawn ground l units from the snap origin c, given y, the height of the mesh there. A
+// mesh can only cut the sea in straight lines, 17 or 68 units long; this gives the curve.
+// (A function, because the rings' own measures stand further down.)
+const terShoreGLSL = () => `
+float terH( ivec2 i ) { uint h = uint( i.x ) * 374761393u + uint( i.y ) * 668265263u + ${TER_SEED}u; h = ( h ^ ( h >> 13 ) ) * 1274126177u; return float( h ^ ( h >> 16 ) ) * 2.3283064365386963e-10; }
+vec3 terNG( vec2 p ) {
+  vec2 i = floor( p ), f = p - i, u = f * f * ( 3.0 - 2.0 * f ), g = 6.0 * f * ( 1.0 - f );
+  ivec2 q = ivec2( i );
+  float a = terH( q ), b = terH( q + ivec2( 1, 0 ) ) - a, c = terH( q + ivec2( 0, 1 ) ) - a, k = terH( q + ivec2( 1, 1 ) ) - a - b - c;
+  return vec3( a + b * u.x + c * u.y + k * u.x * u.y, g * ( vec2( b, c ) + k * u.yx ) );
+}
+vec3 terMG( vec2 w ) {                        // the coast mask, less its shoreline value, and its slope
+  vec2 X = w + vec2( ${TER_OX.toFixed(1)}, ${TER_OZ.toFixed(1)} );
+  return terNG( X * ${TER_MS.toExponential(9)} ) * vec3( 0.70, vec2( ${(0.70 * TER_MS).toExponential(9)} ) )
+    + terNG( X * ${(TER_MS * 2.35).toExponential(9)} + vec2( 11.7, 5.3 ) ) * vec3( 0.30, vec2( ${(0.30 * TER_MS * 2.35).toExponential(9)} ) ) - vec3( ${TER_COAST.toFixed(4)}, 0.0, 0.0 );
+}
+float terShoreY( vec2 l, vec2 c, float y ) {
+  vec2 w = l + c, r = abs( l ) / ${TER_R.toFixed(1)}, p = w;
+  // (hills and deep water are nowhere near a shore: the mesh is right there. By more on the far
+  //  ring, where one cell can reach from the sea to a hilltop)
+  bool far = max( r.x, r.y ) * ${TER_R.toFixed(1)} > ${(TER_C * TER_NI / 2 - 1).toFixed(1)};
+  if ( y > ( far ? 70.0 : 28.0 ) || y < ( far ? ${(0.5 - TER_DEEP).toFixed(1)} : -22.0 ) ) return y;
+  float f = 1.0 - smoothstep( ${TER_FADE0.toFixed(2)}, 0.995, max( r.x, r.y ) );       // (the rim sinks: terFillN)
+  vec3 m = terMG( w );
+  float D = -m.x / max( length( m.yz ), 1e-9 );
+  if ( D > 0.0 && D < ${TER_OUT.toFixed(1)} ) {
+    for ( int k = 0; k < 4; k ++ ) {
+      float q = max( length( m.yz ), 1e-9 ), s = clamp( -m.x / q, ${(-TER_OUT).toFixed(1)}, ${TER_OUT.toFixed(1)} );
+      p += m.yz / q * s;
+      if ( k == 3 || abs( s ) < 0.3 ) break;
+      m = terMG( p );
+    }
+    D = length( p - w );
+  }
+  if ( D <= 0.0 ) y = max( y, 4.0 );
+  else if ( D >= ${TER_OUT.toFixed(1)} ) y = ${(-TER_DEEP).toFixed(1)};
+  else {
+    float d = D / ( ( 0.80 + 0.62 * terNG( w / 430.0 + vec2( 3.1, -7.7 ) ).x ) * ( 1.0 - 0.40 * smoothstep( 0.50, 0.68, terNG( w / 640.0 + vec2( -5.2, 1.3 ) ).x ) ) );
+    y = ${(-TER_DEEP).toFixed(1)};
+${TER_BEACH.slice(1).map(([x1, y1], k) => { const [x0, y0] = TER_BEACH[k]; return `    if ( d >= ${x0.toFixed(1)} && d < ${x1.toFixed(1)} ) y = mix( ${y0.toFixed(2)}, ${y1.toFixed(2)}, ( d - ${x0.toFixed(1)} ) / ${(x1 - x0).toFixed(1)} );`; }).join('\n')}
+  }
+  float bed = ${TER_MB.toFixed(2)} - ( D > 0.0 ? ${TER_MO.toFixed(3)} : ${TER_MI.toFixed(3)} ) * D;
+  if ( D > ${(-TER_MR1).toFixed(1)} && D < ${TER_OUT.toFixed(1)} && y > bed && y < 20.0 ) {
+    vec3 g = terNG( ( w + vec2( ${TER_OX.toFixed(1)}, ${TER_OZ.toFixed(1)} ) ) * ${TER_CS.toExponential(9)} + vec2( 7.3, 2.1 ) );
+    float c = abs( g.x - 0.5 ) / max( ${TER_CS.toExponential(9)} * length( g.yz ), 1e-9 );
+    y += ( bed - y ) * ( 1.0 - smoothstep( ${TER_MR0.toFixed(1)}, ${TER_MR1.toFixed(1)}, -D ) ) * ( 1.0 - smoothstep( 12.0, 20.0, y ) ) * ( 1.0 - smoothstep( ${TER_MW0.toFixed(1)}, ${TER_MW1.toFixed(1)}, c ) );
+  }
+  return mix( ${(-TER_DEEP).toFixed(1)}, y, f );
+}`;
 
 /** Height above sea level, 0 over open water. */
 function terrainHeightAt(x, z) { const e = terrainElev(x, z); return e > 0 ? e : 0; }
@@ -466,6 +580,24 @@ function terHorizon(x, y, z) {
   }
   return t;
 }
+/** The mainland's ground at (x, z), drawn height e, into NAT_G (land.js natGround()). */
+function terGround(x, z, e, sl, dx, dz, fs) {
+  // how deep in the gorge; on its floor, 1 + how near the river's own line
+  let g = e > 4 ? terGorge(x, z) : 0;
+  if (g > 0.98 && sl < 0.5) g = 1 + 0.98 * (1 - smoothstep(0.34, 0.74, Math.abs(terGorgeNoise(x, z) - 0.5) / TER_CW0));
+  // (how high the sand reaches: on a green stretch of coast the turf comes down to it)
+  natGround(x, z, e, e - 2.5 + (e > 0 && e < 14 ? 2.6 * terGreen(x, z) : 0), sl, dx, dz, g, 0, fs);
+}
+/** The same for any one point: an island's shore is painted with it where it runs into the
+ *  mainland's (world.js). Returns the ground's slope there, [dh/dx, dh/dz]. */
+const _tpS = [0, 0];
+function terPaintAt(x, z) {
+  const d = TER_SLOPE_D;
+  _tpS[0] = (terDrawnElev(x + d, z) - terDrawnElev(x - d, z)) / (2 * d);
+  _tpS[1] = (terDrawnElev(x, z + d) - terDrawnElev(x, z - d)) / (2 * d);
+  terGround(x, z, terDrawnElev(x, z), Math.hypot(_tpS[0], _tpS[1]), _tpS[0], _tpS[1], terSlopeAt(x, z));
+  return _tpS;
+}
 
 /**
  * Colour one ring from its cache, painting misses; writes the colour / aNat / aMat arrays
@@ -493,17 +625,9 @@ function tcPaint(tc, n1, cell, gx0, gz0, hA, v0, kSlope, w, S) {
       // exactly that (w·cell = TER_SLOPE_D, kSlope 1) unless a tap fell on the drawn
       // foreshore (never above +4); there, and on the coarse ring, it is measured here
       const fs = d === TER_SLOPE_D && kSlope === 1 && Math.min(hL, hR, hD, hU) > 4 ? sl : terSlopeAt(x, z);
-      // how deep in the gorge; on its floor, 1 + how near the river's own line
-      let g = e > 4 ? terGorge(x, z) : 0;
-      if (g > 0.98 && sl < 0.5) g = 1 + 0.98 * (1 - smoothstep(0.34, 0.74, Math.abs(terGorgeNoise(x, z) - 0.5) / TER_CW0));
-      // a craggy stretch of coast is bare stone from under the water up to its first ledge;
-      // on top of that the turf takes over, and the stone only breaks through in places
-      let cr = e < 14 ? terCrag(x, z) : 0;
-      natGround(x, z, e, e - 2.5 + 1.8 * cr, sl, dx, dz, g, 0, fs);
-      if (cr > 0) cr *= smoothstep(-26, -10, e) * (1 - smoothstep(9, 14, e))
-        * lerp(1, 0.86 * smoothstep(0.50, 0.70, natRot(x, z, 58, 0.6, 0.8, 149) + 0.22 * sl), smoothstep(1.8, 4.6, e));
-      tc.m[m4] = Math.round(255 * clamp01(Math.max(NAT_G[5], cr)));
-      tc.m[m4 + 1] = Math.round(255 * clamp01(NAT_G[6] * (1 - cr)));
+      terGround(x, z, e, sl, dx, dz, fs);
+      tc.m[m4] = Math.round(255 * clamp01(NAT_G[5]));
+      tc.m[m4 + 1] = Math.round(255 * clamp01(NAT_G[6]));
       tc.m[m4 + 2] = Math.round(255 * clamp01(NAT_G[7]));
       tc.m[m4 + 3] = Math.round(255 * clamp01(terHorizon(x, e, z)));
       tc.c[c7] = NAT_G[0]; tc.c[c7 + 1] = NAT_G[1]; tc.c[c7 + 2] = NAT_G[2];
@@ -1046,6 +1170,7 @@ export {
   _terOZ,
   groundHeightAt,
   terBuild,
+  terCut,
   terDrawnElev,
   terGorge,
   terHorizon,
@@ -1053,6 +1178,7 @@ export {
   terPosA,
   terRenderedY,
   terSlopeAt,
+  terShoreGLSL,
   terSolidAt,
   terSplitBC,
   terrainElev,

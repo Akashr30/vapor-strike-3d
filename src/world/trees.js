@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
 import { clamp01, lerp, smoothstep } from '../core/math.js';
 import { FX_LOW, camera, renderer, scene } from '../render/renderer.js';
-import { FOREST_E1, NATURE, TREELINE, forestDensity, natHash, natNoiseRot, natQuiet } from './nature.js';
+import { FOREST_E1, NATURE, TREELINE, forestDensity, forestGlade, natHash, natNoiseRot, natQuiet } from './nature.js';
 import { HAZE_U } from './haze.js';
 import { LAND_TEX } from './landArt.js';
 import { SUN_GLSL, SUN_U, sunLitLoop } from './land.js';
@@ -638,8 +638,7 @@ function plant(L, s, t, u, v, birth) {
     // ── trees ──
     // groves and openings inside a stand: a ~45-unit clump noise and ~130-unit glades
     const clump = natNoiseRot(x, z, 46, 0.423, 0.906, 71);
-    const glade = natNoiseRot(x, z, 130, -0.616, 0.788, 73);
-    const cl0 = 0.45 + 0.85 * smoothstep(0.22, 0.68, clump), gl = smoothstep(0.16, 0.32, glade);
+    const cl0 = 0.45 + 0.85 * smoothstep(0.22, 0.68, clump), gl = forestGlade(x, z);
     // the bank's own trees: a willow line along the river, outside the forest rule
     // …and on the gorge floor ONLY the thickets: the flat floor scores as forest, but
     // a canyon run down a carpet of trees would read as a hedge maze

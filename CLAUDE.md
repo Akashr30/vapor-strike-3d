@@ -57,7 +57,8 @@ src/index.template.html   the page (CSS, HUD markup, importmap) the build wraps 
 src/core/                 state (G), system registry, math, shared geometry, late.js
 src/render/  src/world/   renderer, sky, lens flare · ocean, islands, terrain, carrier, shadow
 src/world/nature.js       the NATURE switch (?nature=0) + shared maths: natHash/natNoise/natRng,
-                          natQuiet (the Math.random guard), forestDensity (the biome rule)
+                          natQuiet (the Math.random guard), forestDensity (the biome rule), forestGlade (the
+                          clearings in it: planter and painter both, or far canopy is drawn on bare ground)
 src/world/haze.js         nature: skyAt(direction), the sky dome's colour as one GLSL function, and distance haze
                           made of it: far things fade into the sky BEHIND them, not into one flat colour
 src/world/landArt.js      nature: the land's three tiling sheets (stone, soil, canopy), painted by the GPU at
@@ -65,8 +66,8 @@ src/world/landArt.js      nature: the land's three tiling sheets (stone, soil, c
 src/world/land.js         nature: what all land looks like: natGround() paints a vertex (soil, rock, sand,
                           snow, forest), landMaterial() turns that into a surface per pixel, SUN_GLSL =
                           what blocks the sun (hills, clouds, trees), shared with the trees
-src/world/shore.js        nature: a height map of the DRAWN land, seen from above, which waves.js reads: clear
-                          shallows, surf, calm water at the beach, the land mirrored in the sea
+src/world/shore.js        nature: a height map of the DRAWN land, seen from above, which waves.js reads: where the
+                          water ends, clear shallows, surf, calm water at the beach, the land mirrored in it
 src/world/seaArt.js       nature: the two tiling wave sheets (wind sea, chop), worked out by the GPU at boot
 src/world/waves.js        nature: the sea: five layers of those sheets on the game's own swell, the sky, the
                           sun, the land and the ship mirrored in it, foam, surf, the ship's wash and wake.
@@ -174,6 +175,18 @@ build.mjs                 the bundler step
     (With nature on the drawn coast differs from the fields on purpose: an island has a
     foreshore past its rim where islandHeightAt() still says open sea, and the mainland
     slopes through the waterline (terDrawnElev) where terrainElev has a step.)
+  - **The shore** (terrain.js "THE FORESHORE", shore.js, waves.js) glitches as soon as one of these slips:
+    - One formula in two places: `terDrawnElev()` (the mesh, the river, the islands) and
+      `terShoreGLSL()` (the sea's height map, per texel). Change both, then compare them
+      (`__DEV.terDrawnElev` against `__SHORE.at(x, z)[2]`: 0.2 apart on average is normal).
+    - The bed only ever falls (`TER_BEACH`): any bump in it is a sandbar with its own ring of foam.
+    - The waterline is a curve in that map, not where two meshes cut each other. So near land the
+      water is drawn a little in front of its true depth (`seaLift`, `seaPull`: the sea, `ride()` and
+      the river alike), and its own alpha ends it.
+    - The swell dies away with depth (`seaCalm`), or its troughs lay the sea bed bare.
+    - A river cuts down through the beach (`terCut`), and rivers.js fills the cut.
+    - An island that touches the mainland is fitted to it and painted like it there (`islMain`), so the
+      first islands are built after the terrain: `islBuildAll()`, called by shore.js.
   - **The sea is see-through near land** with nature on: `transparent`, renderOrder -5, blended
     over the real sand by depth. Anything flat that lies on it (wake, jet shadow) must go
     through `seaShore.ride(material, lift, land)` or waves cut holes in it. The bed deeper than
@@ -255,12 +268,12 @@ Pin it when comparing pixels between runs.
 Terrain/nature scenes: `&ter=canyon|ridge|coast` (put the jet there), `&isl=700` (an island
 ahead), `&nature=0` (classic look). With `?dev=1`, `window.__TREES`, `__RV` (rivers) and
 `__BIRDS` (the gulls: `at(i, t)` = the shader's path, `seek(t)` stages a moment, `keep()` the land mask), `__LAND` (the land shader's sun / snow uniforms; `shore(n)` = island n's
-per-spoke beach / rock-coast weights), `__SHORE` (`at(x, z)` = the sea's height map read back),
+per-spoke beach / rock-coast weights), `__SHORE` (`at(x, z)` = the sea's height map read back: height, land 0..1, height between -14 and 8),
 `__TREEART` (the tree textures and models), `__SHADE` (the shadow boxes), `__SEA`, `__CLOUDS` and
 `__SHIP` (their uniforms and meshes), `__SMOKE` (`n()` = puffs alive) and `__CRASH` (`wreck()`, `launch`, `impact`, `burst`) expose the nature
 state (`__WARM`: the warm-up stand-ins; `__DEV.terStage`: re-snaps that found the staged
 terrain twin ready / partly sent / missed), and `__DEV` carries `terRenderedY`, `islRenderedY`,
-`terSplitBC`, `terSlopeAt`, `islSlopeAt`, `forestDensity` for ground-contact probes.
+`terSplitBC`, `terSlopeAt`, `islSlopeAt`, `forestDensity`, `terDrawnElev` for ground-contact probes.
 
 **Single-player regression check:** a replay harness (scratch, not in the repo) seeds
 `Math.random`, freezes the frame loop and steps every system at a fixed dt through scripted

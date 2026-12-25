@@ -119,6 +119,15 @@ function forestDensity(x, z, e, slope) {
   const t = Math.max(0, Math.min(1, (n - 0.385) / 0.17));
   return lo * hi * steep * t * t * (3 - 2 * t);
 }
+/**
+ * Clearings inside the stands, ~130 units across: 0 in one, 1 under closed trees. One rule for
+ * both: the planter leaves them open, and the painter draws no far canopy there (it did, and a
+ * low sun turned it into black stripes on bare ground).
+ */
+function forestGlade(x, z) {
+  const t = Math.max(0, Math.min(1, (natNoiseRot(x, z, 130, -0.616, 0.788, 73) - 0.16) / 0.16));
+  return t * t * (3 - 2 * t);
+}
 
 export {
   FOREST_E0,
@@ -126,6 +135,7 @@ export {
   NATURE,
   TREELINE,
   forestDensity,
+  forestGlade,
   natHash,
   natNoise,
   natNoiseRot,

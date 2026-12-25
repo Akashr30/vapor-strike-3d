@@ -443,8 +443,9 @@ function islShore(o) {
     const bw = smoothstep(1.05, 0.50, sCl + (nB - 0.5) * 1.1);
     SH_B[i] = bw;
     SH_R[i] = smoothstep(0.80, 1.35, sCl + (nR - 0.5) * 0.9) * (1 - bw);
-    // (a second, finer noise frays the width, so a beach has spits and coves)
-    const wv = 0.62 + 0.76 * natNoise(ox + ca * 5.5, oz + sa * 5.5, 79);
+    // (a second noise varies the width, so a beach has spits and coves; never finer than a few
+    //  spokes: at one or two the waterline was a star, not a coast)
+    const wv = 0.62 + 0.76 * natNoise(ox + ca * 2.6, oz + sa * 2.6, 79);
     SH_E[i] = wv * lerp(lerp(38, 26, SH_R[i]), 52 + 0.10 * o.R, bw) / o.R;
     SH_T[i] = natNoise(ox + ca * 2.9 - 4, oz + sa * 2.9 + 7, 71);
     SH_S[i] = smoothstep(0.55, 0.78, natNoise(ox + ca * 1.3 + 3, oz + sa * 1.3 - 5, 73));
@@ -534,13 +535,28 @@ function islBuild(n) {
  */
 const _inrm = NATURE ? new Float32Array(ISL_VN * 3) : null;
 const islPaintAt = new Int32Array(ISL_N).fill(-1);     // next vertex to paint; -1 = done
+// WHERE AN ISLAND STANDS AGAINST THE MAINLAND their two shores run into each other. Left to
+// themselves they met in a crease, each with a sand, a shade and a waterline of its own. So
+// the island's is fitted: within SH_FIT units of the mainland's drawn ground it comes down to
+// touch it instead of cutting through it (by half a unit at the crossing itself, less than
+// islBump()), and it is painted as the mainland is on the way: islMain = how much, per
+// vertex. Only the look: the island's place and its solid shape are the field's.
+const islMain = NATURE ? new Float32Array(ISL_N * ISL_VN) : null;
+const SH_AT = new Uint8Array(ISL_SPOKES);              // does this spoke's shore reach the mainland's?
+const SH_FIT = 2.2;
 let islGen = 0;                                        // counts rebuilds (shore.js)
 function islBuildN(n) {
+  if (!late._terLive) return;                          // (the first islands: islBuildAll())
   const o = islands[n], base = n * ISL_VN, c = Math.cos(o.rot), s = Math.sin(o.rot);
   const ND = ISL_DL.length, NA = ISL_APF.length, P = islPosA;
   islShore(o);
+  for (let i = 0; i < ISL_SPOKES; i++) {
+    const a = (i / ISL_SPOKES) * Math.PI * 2, w = islWob(o, a) * o.R, lx = Math.cos(a) * w * o.sx, lz = -Math.sin(a) * w;
+    const X = lx * c + lz * s, Z = lz * c - lx * s, f = 1 + SH_E[i] * ISL_APF[NA - 1];
+    SH_AT[i] = late.terDrawnElev(o.x + X, o.z + Z) > -20 || late.terDrawnElev(o.x + X * f, o.z + Z * f) > -20 ? 1 : 0;
+  }
   for (let vi = 0; vi < ISL_VN; vi++) {
-    let a = 0, pn = 0, rw = 0, y, k = -1, i = 0;
+    let a = 0, pn = 0, rw = 0, y, k = -1, i = 0, m = 0;
     if (vi > 0) {
       k = ((vi - 1) / ISL_SPOKES) | 0; i = (vi - 1) % ISL_SPOKES;
       a = (i / ISL_SPOKES) * Math.PI * 2;
@@ -556,10 +572,16 @@ function islBuildN(n) {
     } else if (k - ND < NA) {
       const q = k - ND, bw = SH_B[i], rk = SH_R[i];
       y = lerp(lerp(SH_Y_GREEN[q], SH_Y_ROCK[q], rk), SH_Y_BEACH[q], bw);
-      // a rock ledge is broken: blocks and gaps, not a ramp
-      y += rk * 3.6 * (natRot(x, z, 13, 0.6, 0.8, 113) - 0.5) * (q < 4 ? 1 : 0.4) + 0.7 * (natRot(x, z, 24, 0.9, -0.44, 127) - 0.5);
-      if (q > 4) y += (q - 4) * 2.4 * (natRot(x, z, 70, 0.31, 0.95, 149) - 0.5);
+      // a rock ledge stands higher here, lower there (never finer than the spokes are apart)
+      y += rk * 2.6 * (natRot(x, z, 41, 0.6, 0.8, 113) - 0.5) * (q < 4 ? 1 : 0.4);
+      if (q > 4) y += (q - 4) * 1.6 * (natRot(x, z, 90, 0.31, 0.95, 149) - 0.5);
     } else y = -30;
+    if (k >= ND - 4 && k < ND + NA && SH_AT[i]) {
+      const yM = late.terDrawnElev(x, z), d = y - yM, f = SH_FIT;
+      if (d < f * 1.2) m = smoothstep(f * 1.2, -f * 0.4, d);
+      if (d < f && d > -f) y = yM + (d + f) * (d + f) / (4 * f);
+    }
+    islMain[base + vi] = m;
     P[k3 + 1] = y;
   }
   // the mesh's own normals, as slopes: the shader's smooth surface, foreshore included
@@ -580,6 +602,13 @@ function islBuildN(n) {
   islSend(islGeo.attributes.position, n, 3); islSend(islGeo.attributes.aNat, n, 4);
   islPaintAt[n] = 0; islGen++;
 }
+/** NATURE: the islands placed at boot, built once the mainland they may touch is there (shore.js). */
+function islBuildAll() {
+  for (let n = 0; n < ISL_N; n++) if (islands[n].live) islBuildN(n);
+  islPaintStep(1e9);
+  // the first draw sends every buffer whole: what is queued so far would go up twice
+  for (const k in islGeo.attributes) islGeo.attributes[k].clearUpdateRanges();
+}
 /** Upload island n's block of one buffer: the other eleven did not change. */
 function islSend(at, n, w) { at.addUpdateRange(n * ISL_VN * w, ISL_VN * w); at.needsUpdate = true; }
 /** Paint up to `budget` waiting vertices; an island's colours go up once it is finished. */
@@ -588,10 +617,11 @@ function islPaintStep(budget) {
     if (islPaintAt[n] < 0) continue;
     const o = islands[n], v1 = Math.min(ISL_VN, islPaintAt[n] + budget);
     islShore(o);
-    for (let vi = islPaintAt[n]; vi < v1; vi++) islPaintN(o, n * ISL_VN + vi, vi);
-    budget -= v1 - islPaintAt[n];
-    islPaintAt[n] = v1 < ISL_VN ? v1 : -1;
-    if (v1 < ISL_VN) return;
+    let vi = islPaintAt[n];
+    // (a vertex on the mainland's shore is painted twice, the second time dearly)
+    for (; vi < v1 && budget > 0; vi++) { islPaintN(o, n * ISL_VN + vi, vi); budget -= islMain[n * ISL_VN + vi] > 0 ? 5 : 1; }
+    islPaintAt[n] = vi < ISL_VN ? vi : -1;
+    if (vi < ISL_VN) return;
     const A = islGeo.attributes;
     islSend(A.color, n, 3); islSend(A.aNat, n, 4); islSend(A.aMat, n, 4);
   }
@@ -630,11 +660,13 @@ function islPaintN(o, v, vi) {
   let cr, cg, cb, bed = 0, snow = 0, rock, wood = 0;
   let tone = 0.10 + 0.62 * SH_T[i];
   if (k >= ND) {
-    // the foreshore: sand on a beach, shingle under a meadow, bare stone under a cliff
+    // the foreshore: sand on a beach, shingle under a meadow, bare stone under a cliff. Stone
+    // and sand part cleanly: a little of each cut black claws into the beach
+    const rkw = smoothstep(0.32, 0.68, SH_R[i]);
     const m = 0.90 + 0.20 * natRot(x, z, 33, 0.94, -0.34, 89), dp = 1 - 0.45 * smoothstep(0, 12, -y);
     cr = lerp(C_SH_SHINGLE.r, C_SH_SAND.r, bw) * m * dp; cg = lerp(C_SH_SHINGLE.g, C_SH_SAND.g, bw) * m * dp; cb = lerp(C_SH_SHINGLE.b, C_SH_SAND.b, bw) * m * dp;
-    rock = Math.max(rkw, (1 - bw) * 0.38);
-    bed = rkw * 0.3; snow = -(0.45 + 0.55 * bw) * (1 - rkw);
+    rock = rkw;
+    bed = rkw * 0.3; snow = -(0.78 + 0.22 * bw) * (1 - rkw);
   } else {
     const a = (i / ISL_SPOKES) * Math.PI * 2, pn = vi ? ISL_DL[k] : 0;
     const hr = islProfile(o, Math.cos(a) * pn, -Math.sin(a) * pn);
@@ -651,6 +683,16 @@ function islPaintN(o, v, vi) {
     const sw = bw * smoothstep(0.96, 1.0, pn);
     cr = lerp(cr, C_SH_SAND.r, sw); cg = lerp(cg, C_SH_SAND.g, sw); cb = lerp(cb, C_SH_SAND.b, sw);
     snow = Math.min(snow, -sw);
+  }
+  const w = islMain[v] * (1 - smoothstep(0.55, 1.0, ms));
+  if (w > 0) {
+    // (on the way down to the mainland's shore it turns into the mainland; a cliff stays a
+    //  cliff, sharp at its foot)
+    const g = late.terPaintAt(x, z);
+    cr = lerp(cr, NAT_G[0] / t, w); cg = lerp(cg, NAT_G[1] / t, w); cb = lerp(cb, NAT_G[2] / t, w);
+    bed = lerp(bed, NAT_G[3], w); snow = lerp(snow, NAT_G[4], w); rock = lerp(rock, NAT_G[5], w);
+    wood = lerp(wood, NAT_G[6], w); tone = lerp(tone, NAT_G[7], w);
+    islNatA[k4 + 2] = lerp(sx, g[0], w); islNatA[k4 + 3] = lerp(sz, g[1], w);
   }
   islColA[k3] = cr * t; islColA[k3 + 1] = cg * t; islColA[k3 + 2] = cb * t;
   islNatA[k4] = bed; islNatA[k4 + 1] = snow;
@@ -1019,11 +1061,6 @@ registerSystem('world', 30, (dt, t, rdt) => {
   for (let i = 0; i < CLD_N; i++) cldRecycle(i, fa0, true);
   applyTod(TOD_PIN ? TOD_FIXED : 0);
   _todLast = TOD_PIN ? TOD_FIXED : 0;
-  if (NATURE) {
-    islPaintStep(1e9);
-    // the first draw sends every buffer whole: what is queued so far would go up twice
-    for (const k in islGeo.attributes) islGeo.attributes[k].clearUpdateRanges();
-  }
   islCull();
   cldDraw(0);
 }
@@ -1056,6 +1093,7 @@ export {
   hemiLight,
   isl,
   islBuild,
+  islBuildAll,
   islCull,
   islGen,
   islHorizon,

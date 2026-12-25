@@ -789,6 +789,10 @@ function forestDensity(x, z, e, slope) {
   const t = Math.max(0, Math.min(1, (n - 0.385) / 0.17));
   return lo * hi * steep * t * t * (3 - 2 * t);
 }
+function forestGlade(x, z) {
+  const t = Math.max(0, Math.min(1, (natNoiseRot(x, z, 130, -0.616, 0.788, 73) - 0.16) / 0.16));
+  return t * t * (3 - 2 * t);
+}
 
 // src/render/renderer.js
 import * as THREE3 from "three";
@@ -1128,18 +1132,28 @@ var seaShore = NATURE ? (() => {
   float seaLap( vec2 w ) { return 0.30 * sin( seaT * 0.62 + w.x * 0.013 - w.y * 0.009 ); }
   vec2 seaUV( vec2 w ) { return ( w - seaGC ) / ${(GROUND_R * 2).toFixed(1)} + 0.5; }
   float seaIn( vec2 w ) { vec2 e = abs( w - seaGC ); return 1.0 - smoothstep( ${(GROUND_R * 0.8).toFixed(1)}, ${(GROUND_R * 0.95).toFixed(1)}, max( e.x, e.y ) ); }
-  /* how much the swell is laid flat at w, r units from the middle of the sea: how much
-     land is about, over an area no smaller than that ring's own cells (a coarse far cell
-     must not carry the swell of its open end over a beach) */
+  /* how much the swell is laid flat at w, r units from the middle of the sea: how much land
+     is about, and how shallow the water is, whichever says more. (A swell runs out of height
+     as it runs out of depth. Over a shelf it did not, and every trough laid the sea bed bare:
+     a patch of sand in a ring of surf, there for a second and gone.) Asked over an area no
+     smaller than that ring's own cells: a coarse far cell must not carry the swell of its
+     open end over a beach. */
   float seaCalm( vec2 w, float r ) {
     float l = clamp( log2( max( r * 0.10, 46.0 ) / 4.25 ), 3.0, 8.0 );
-    return smoothstep( 0.0, 0.26, textureLod( seaGround, seaUV( w ), l ).g ) * seaIn( w );
-  }`;
+    vec4 g = textureLod( seaGround, seaUV( w ), l );
+    return max( smoothstep( 0.0, 0.26, g.g ), smoothstep( -13.6, -7.5, g.b ) ) * seaIn( w );
+  }
+  /* The waterline is a curve in the map; the land's mesh can only cut the water in straight
+     pieces. So near land the water is drawn a little in front of where it lies (as far as if
+     it stood this much higher), and the map alone says where it ends. */
+  float seaLift( vec2 w, float calm ) { vec2 e = abs( w - seaGC ); return calm * mix( 1.0, 5.0, smoothstep( 770.0, 850.0, max( e.x, e.y ) ) ); }`;
+  const PULL = `
+  float seaPull( float y, float lift ) { float k = min( lift / max( cameraPosition.y - y, 2.0 ), 0.4 ); return projectionMatrix[ 3 ][ 2 ] * k / ( 1.0 - k ); }`;
   const ride = (mat, lift, land) => {
     mat.customProgramCacheKey = () => "vs-ride" + lift + land;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, HAZE_U, U2);
-      sh.vertexShader = sh.vertexShader.replace("#include <common>", `#include <common>${PARS}`).replace("#include <project_vertex>", `vec4 rW = modelMatrix * vec4( transformed, 1.0 );
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", `#include <common>${PARS}${PULL}`).replace("#include <project_vertex>", `vec4 rW = modelMatrix * vec4( transformed, 1.0 );
   float rC = seaCalm( rW.xz, length( rW.xz - seaGC ) );
   if ( rW.y < 10.0 ) rW.y = ( rW.y - ${lift.toFixed(2)} ) * seaSwell( rW.xz ) + ${lift.toFixed(2)};   // (higher up it lies on the flight deck)
   rW.y = mix( rW.y, ( rW.y - ${lift.toFixed(2)} ) * 0.06 + seaLap( rW.xz ) + ${lift.toFixed(2)}, rC );
@@ -1147,11 +1161,11 @@ var seaShore = NATURE ? (() => {
   vec4 mvPosition = viewMatrix * rW;
   gl_Position = projectionMatrix * mvPosition;
   // (its depth is pulled toward the eye: between two of its corners the water may stand
-  //  higher than the strip, and would cut a dark hole in it)
-  { vec4 rN = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( ${land ? "2.5" : "7.0"} / max( length( mvPosition.xyz ), 1.0 ), 0.5 ) ), 1.0 ); gl_Position.z = rN.z / rN.w * gl_Position.w; }`);
+  //  higher than the strip, and would cut a dark hole in it; near land as far as the water is, too)
+  { vec4 rN = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( ${land ? "2.5" : "7.0"} / max( length( mvPosition.xyz ), 1.0 ), 0.5 ) ), 1.0 ); gl_Position.z = rN.z / rN.w * gl_Position.w + seaPull( rW.y, seaLift( rW.xz, rC ) ); }`);
     };
   };
-  return { U: U2, PARS, R: GROUND_R, ride, step: null };
+  return { U: U2, PARS, PULL, R: GROUND_R, ride, step: null };
 })() : null;
 var SEA_A = [4, 2.4, 1.3, 0.7, 0.42];
 var SEA_F = [0.0165, 0.0242, 0.0455, 0.088, 0.24];
@@ -4631,7 +4645,7 @@ function natGround(x, z, e, hb, slope, dx, dz, g, top, fs) {
   o[3] = rk * (0.55 + 0.45 * gw);
   o[4] = clamp01((e - snl) / 26 + 0.5 + (0.45 - slope) * 0.35) || -sd;
   o[5] = rk;
-  o[6] = Math.min(1, fd * 1.25) * b1;
+  o[6] = fd > 0 ? Math.min(1, fd * 1.25) * b1 * forestGlade(x, z) * (1 - smoothstep(0.8, 0.97, g) * (1 - smoothstep(24, 34, e))) : 0;
   o[7] = lerp(tn, 0.95, gw);
 }
 var NAT_CLD = 8, SHM_S = 1024;
@@ -4729,7 +4743,20 @@ varying vec4 vNat;
 varying vec4 vMat;
 varying vec3 vNatW;
 varying float vCloud;
-${NOISE_GLSL}${CLOUD_GLSL}
+${NOISE_GLSL}${CLOUD_GLSL}${seaShore ? `${seaShore.PARS}
+/* The shade that hills throw on OTHER land. The painter's horizon knows only the land it
+   stands on: where an island lies against the mainland, one's beach was sunlit right up to
+   the line where the other's lay in shade. The sea's height map (shore.js) has both. */
+float landShade( vec3 p ) {
+  float k = ( 1.0 - smoothstep( 14.0, 40.0, p.y ) ) * seaIn( p.xz ), t = 0.0, st = 30.0;
+  if ( k <= 0.0 ) return 0.0;
+  vec2 s = normalize( uNatSun.xz + vec2( 1e-5, 0.0 ) );
+  for ( int i = 0; i < 6; i ++ ) {
+    t = max( t, ( textureLod( seaGround, seaUV( p.xz + s * st ), 1.0 + 0.5 * float( i ) ).r - p.y - 2.5 - 0.03 * st ) / st );
+    st *= 1.75;
+  }
+  return t * k;
+}` : ""}
 `;
 var LAND_PARS = `varying vec4 vNat;
 varying vec4 vMat;
@@ -4834,7 +4861,7 @@ var LAND_COLOR = `
   }
   // ── the wet foot of the land: dark and shining where the sea has just been
   float wet = ( 1.0 - smoothstep( 0.5, 2.7, vNatW.y + ( g2.z - 0.5 ) * 1.6 ) );
-  col *= mix( 1.0, 0.60, wet ); landRough = mix( landRough, 0.66, wet * 0.9 );
+  col *= mix( 1.0, mix( 0.62, 0.78, rk ), wet ); landRough = mix( landRough, 0.66, wet * 0.9 );
   diffuseColor.rgb = diffuse * col;
   landN = N; landAO = ao;
   // ── and the sun: hills, clouds, trees
@@ -4843,10 +4870,11 @@ var LAND_COLOR = `
 }`;
 function landMaterial(mat) {
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, HAZE_U, LAND_TEX, SUN_U, { uNatSnow: NAT_SNOW_U });
+    Object.assign(sh.uniforms, HAZE_U, LAND_TEX, SUN_U, seaShore.U, { uNatSnow: NAT_SNOW_U });
     sh.vertexShader = LAND_VERT + sh.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       vNat = aNat; vMat = aMat;
       vNatW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+      vMat.w = max( vMat.w, landShade( vNatW ) );
       // (a cloud's shadow is softer than the ground's vertices are apart: worked out here)
       vCloud = cloudLight( vNatW, 0.30 * ( natN( vNatW.xz * 0.013 ) - 0.5 ) );`);
     sh.fragmentShader = LAND_PARS + sh.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
@@ -5291,7 +5319,7 @@ function islShore(o) {
     const bw = smoothstep(1.05, 0.5, sCl + (nB - 0.5) * 1.1);
     SH_B[i] = bw;
     SH_R[i] = smoothstep(0.8, 1.35, sCl + (nR - 0.5) * 0.9) * (1 - bw);
-    const wv = 0.62 + 0.76 * natNoise(ox + ca * 5.5, oz + sa * 5.5, 79);
+    const wv = 0.62 + 0.76 * natNoise(ox + ca * 2.6, oz + sa * 2.6, 79);
     SH_E[i] = wv * lerp(lerp(38, 26, SH_R[i]), 52 + 0.1 * o.R, bw) / o.R;
     SH_T[i] = natNoise(ox + ca * 2.9 - 4, oz + sa * 2.9 + 7, 71);
     SH_S[i] = smoothstep(0.55, 0.78, natNoise(ox + ca * 1.3 + 3, oz + sa * 1.3 - 5, 73));
@@ -5370,13 +5398,22 @@ function islBuild(n) {
 }
 var _inrm = NATURE ? new Float32Array(ISL_VN * 3) : null;
 var islPaintAt = new Int32Array(ISL_N).fill(-1);
+var islMain = NATURE ? new Float32Array(ISL_N * ISL_VN) : null;
+var SH_AT = new Uint8Array(ISL_SPOKES);
+var SH_FIT = 2.2;
 var islGen = 0;
 function islBuildN(n) {
+  if (!late._terLive) return;
   const o = islands[n], base = n * ISL_VN, c = Math.cos(o.rot), s = Math.sin(o.rot);
   const ND = ISL_DL.length, NA = ISL_APF.length, P2 = islPosA;
   islShore(o);
+  for (let i = 0; i < ISL_SPOKES; i++) {
+    const a = i / ISL_SPOKES * Math.PI * 2, w = islWob(o, a) * o.R, lx = Math.cos(a) * w * o.sx, lz = -Math.sin(a) * w;
+    const X = lx * c + lz * s, Z2 = lz * c - lx * s, f = 1 + SH_E[i] * ISL_APF[NA - 1];
+    SH_AT[i] = late.terDrawnElev(o.x + X, o.z + Z2) > -20 || late.terDrawnElev(o.x + X * f, o.z + Z2 * f) > -20 ? 1 : 0;
+  }
   for (let vi = 0; vi < ISL_VN; vi++) {
-    let a = 0, pn = 0, rw = 0, y, k = -1, i = 0;
+    let a = 0, pn = 0, rw = 0, y, k = -1, i = 0, m = 0;
     if (vi > 0) {
       k = (vi - 1) / ISL_SPOKES | 0;
       i = (vi - 1) % ISL_SPOKES;
@@ -5393,9 +5430,15 @@ function islBuildN(n) {
     } else if (k - ND < NA) {
       const q = k - ND, bw = SH_B[i], rk = SH_R[i];
       y = lerp(lerp(SH_Y_GREEN[q], SH_Y_ROCK[q], rk), SH_Y_BEACH[q], bw);
-      y += rk * 3.6 * (natRot(x, z, 13, 0.6, 0.8, 113) - 0.5) * (q < 4 ? 1 : 0.4) + 0.7 * (natRot(x, z, 24, 0.9, -0.44, 127) - 0.5);
-      if (q > 4) y += (q - 4) * 2.4 * (natRot(x, z, 70, 0.31, 0.95, 149) - 0.5);
+      y += rk * 2.6 * (natRot(x, z, 41, 0.6, 0.8, 113) - 0.5) * (q < 4 ? 1 : 0.4);
+      if (q > 4) y += (q - 4) * 1.6 * (natRot(x, z, 90, 0.31, 0.95, 149) - 0.5);
     } else y = -30;
+    if (k >= ND - 4 && k < ND + NA && SH_AT[i]) {
+      const yM = late.terDrawnElev(x, z), d = y - yM, f = SH_FIT;
+      if (d < f * 1.2) m = smoothstep(f * 1.2, -f * 0.4, d);
+      if (d < f && d > -f) y = yM + (d + f) * (d + f) / (4 * f);
+    }
+    islMain[base + vi] = m;
     P2[k3 + 1] = y;
   }
   _inrm.fill(0);
@@ -5423,6 +5466,11 @@ function islBuildN(n) {
   islPaintAt[n] = 0;
   islGen++;
 }
+function islBuildAll() {
+  for (let n = 0; n < ISL_N; n++) if (islands[n].live) islBuildN(n);
+  islPaintStep(1e9);
+  for (const k in islGeo.attributes) islGeo.attributes[k].clearUpdateRanges();
+}
 function islSend(at3, n, w) {
   at3.addUpdateRange(n * ISL_VN * w, ISL_VN * w);
   at3.needsUpdate = true;
@@ -5432,10 +5480,13 @@ function islPaintStep(budget) {
     if (islPaintAt[n] < 0) continue;
     const o = islands[n], v1 = Math.min(ISL_VN, islPaintAt[n] + budget);
     islShore(o);
-    for (let vi = islPaintAt[n]; vi < v1; vi++) islPaintN(o, n * ISL_VN + vi, vi);
-    budget -= v1 - islPaintAt[n];
-    islPaintAt[n] = v1 < ISL_VN ? v1 : -1;
-    if (v1 < ISL_VN) return;
+    let vi = islPaintAt[n];
+    for (; vi < v1 && budget > 0; vi++) {
+      islPaintN(o, n * ISL_VN + vi, vi);
+      budget -= islMain[n * ISL_VN + vi] > 0 ? 5 : 1;
+    }
+    islPaintAt[n] = vi < ISL_VN ? vi : -1;
+    if (vi < ISL_VN) return;
     const A = islGeo.attributes;
     islSend(A.color, n, 3);
     islSend(A.aNat, n, 4);
@@ -5463,13 +5514,14 @@ function islPaintN(o, v, vi) {
   let cr, cg, cb, bed = 0, snow = 0, rock, wood = 0;
   let tone = 0.1 + 0.62 * SH_T[i];
   if (k >= ND) {
+    const rkw2 = smoothstep(0.32, 0.68, SH_R[i]);
     const m = 0.9 + 0.2 * natRot(x, z, 33, 0.94, -0.34, 89), dp = 1 - 0.45 * smoothstep(0, 12, -y);
     cr = lerp(C_SH_SHINGLE.r, C_SH_SAND.r, bw) * m * dp;
     cg = lerp(C_SH_SHINGLE.g, C_SH_SAND.g, bw) * m * dp;
     cb = lerp(C_SH_SHINGLE.b, C_SH_SAND.b, bw) * m * dp;
-    rock = Math.max(rkw, (1 - bw) * 0.38);
-    bed = rkw * 0.3;
-    snow = -(0.45 + 0.55 * bw) * (1 - rkw);
+    rock = rkw2;
+    bed = rkw2 * 0.3;
+    snow = -(0.78 + 0.22 * bw) * (1 - rkw2);
   } else {
     const a = i / ISL_SPOKES * Math.PI * 2, pn = vi ? ISL_DL[k] : 0;
     const hr = islProfile(o, Math.cos(a) * pn, -Math.sin(a) * pn);
@@ -5501,6 +5553,20 @@ function islPaintN(o, v, vi) {
     cg = lerp(cg, C_SH_SAND.g, sw);
     cb = lerp(cb, C_SH_SAND.b, sw);
     snow = Math.min(snow, -sw);
+  }
+  const w = islMain[v] * (1 - smoothstep(0.55, 1, ms2));
+  if (w > 0) {
+    const g = late.terPaintAt(x, z);
+    cr = lerp(cr, NAT_G[0] / t, w);
+    cg = lerp(cg, NAT_G[1] / t, w);
+    cb = lerp(cb, NAT_G[2] / t, w);
+    bed = lerp(bed, NAT_G[3], w);
+    snow = lerp(snow, NAT_G[4], w);
+    rock = lerp(rock, NAT_G[5], w);
+    wood = lerp(wood, NAT_G[6], w);
+    tone = lerp(tone, NAT_G[7], w);
+    islNatA[k4 + 2] = lerp(sx, g[0], w);
+    islNatA[k4 + 3] = lerp(sz, g[1], w);
   }
   islColA[k3] = cr * t;
   islColA[k3 + 1] = cg * t;
@@ -5853,10 +5919,6 @@ registerSystem("world", 30, (dt, t, rdt) => {
   for (let i = 0; i < CLD_N; i++) cldRecycle(i, fa0, true);
   applyTod(TOD_PIN ? TOD_FIXED : 0);
   _todLast = TOD_PIN ? TOD_FIXED : 0;
-  if (NATURE) {
-    islPaintStep(1e9);
-    for (const k in islGeo.attributes) islGeo.attributes[k].clearUpdateRanges();
-  }
   islCull();
   cldDraw(0);
 }
@@ -5866,6 +5928,12 @@ import * as THREE22 from "three";
 provide({
   get _terLive() {
     return _terLive;
+  },
+  get terDrawnElev() {
+    return terDrawnElev;
+  },
+  get terPaintAt() {
+    return terPaintAt;
   },
   get groundHeightAt() {
     return groundHeightAt;
@@ -5931,24 +5999,125 @@ function terrainElev(x, z) {
   if (e > 0) e += (20 * (terNoise(X * TER_DS, Z2 * TER_DS) - 0.5) + 9 * (terNoise(X * TER_DS * 2.5 + 3.7, Z2 * TER_DS * 2.5 - 2.3) - 0.5)) * Math.min(1, sh * 4.5) * (1 - 0.55 * g);
   return e;
 }
-var TER_BEACH = [[0, 4], [0.016, 2.5], [0.034, 0.9], [0.058, -0.9], [0.1, -3.2], [0.19, -7.5], [0.34, -14], [0.6, -TER_DEEP]];
-function terCrag(x, z) {
-  return smoothstep(0.54, 0.66, natRot(x, z, 520, 0.545, 0.838, 131));
+var TER_BEACH = [[0, 4], [10, 2.8], [20, 1.35], [29, 0], [44, -1.6], [66, -3.5], [98, -6.2], [140, -10], [200, -18], [290, -TER_DEEP]];
+var TER_OUT = 300;
+var _TG = [0, 0, 0];
+function terNoiseG(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = terHash(xi, zi), b = terHash(xi + 1, zi) - a, c = terHash(xi, zi + 1) - a, k = terHash(xi + 1, zi + 1) - a - b - c;
+  _TG[0] = a + b * u + c * v + k * u * v;
+  _TG[1] = 6 * fx * (1 - fx) * (b + k * v);
+  _TG[2] = 6 * fz * (1 - fz) * (c + k * u);
 }
+function terMaskG(x, z) {
+  const X = x + TER_OX, Z2 = z + TER_OZ, k = TER_MS * 2.35;
+  terNoiseG(X * TER_MS, Z2 * TER_MS);
+  const m = 0.7 * _TG[0], gx = 0.7 * TER_MS * _TG[1], gz = 0.7 * TER_MS * _TG[2];
+  terNoiseG(X * k + 11.7, Z2 * k + 5.3);
+  _TG[1] = gx + 0.3 * k * _TG[1];
+  _TG[2] = gz + 0.3 * k * _TG[2];
+  return m + 0.3 * _TG[0] - TER_COAST;
+}
+function terShoreDist(x, z) {
+  let px = x, pz = z, m = terMaskG(x, z);
+  if (m >= 0) return -Math.min(TER_OUT, m / (Math.hypot(_TG[1], _TG[2]) || 1e-9));
+  for (let k = 0; k < 4; k++) {
+    const l = Math.hypot(_TG[1], _TG[2]) || 1e-9, d = Math.max(-TER_OUT, Math.min(TER_OUT, -m / l));
+    px += _TG[1] / l * d;
+    pz += _TG[2] / l * d;
+    if (k === 0 && d >= TER_OUT) return TER_OUT;
+    if (k < 3) m = terMaskG(px, pz);
+  }
+  return Math.min(TER_OUT, Math.hypot(px - x, pz - z));
+}
+function terGreen(x, z) {
+  return smoothstep(0.5, 0.68, terNoise(x / 640 - 5.2, z / 640 + 1.3));
+}
+function terWide(x, z) {
+  return (0.8 + 0.62 * terNoise(x / 430 + 3.1, z / 430 - 7.7)) * (1 - 0.4 * terGreen(x, z));
+}
+var TER_MB = -2.6, TER_MI = 0.045, TER_MO = 0.03;
+var TER_MW0 = 6, TER_MW1 = 48;
+var TER_MR0 = 130, TER_MR1 = 270;
+var terCut = [0, 0];
 function terDrawnElev(x, z) {
   const e = terrainElev(x, z);
-  if (e > 0) return e;
-  const X = x + TER_OX, Z2 = z + TER_OZ;
-  const m = 0.7 * terNoise(X * TER_MS, Z2 * TER_MS) + 0.3 * terNoise(X * TER_MS * 2.35 + 11.7, Z2 * TER_MS * 2.35 + 5.3);
-  if (m > TER_COAST) return e;
-  const cr = terCrag(x, z);
-  let d = (TER_COAST - m) * TER_SH_K * (1 + 2.2 * cr) * (0.72 + 0.56 * natNoise(x / 87, z / 87, 137)), k = 1;
-  while (k < TER_BEACH.length - 1 && TER_BEACH[k][0] < d) k++;
-  const a = TER_BEACH[k - 1], b = TER_BEACH[k];
-  let y = lerp(a[1], b[1], Math.min(1, (d - a[0]) / (b[0] - a[0])));
-  y += Math.min(1, d * 40) * ((0.9 + 2.6 * cr) * (natRot(x, z, 31, 0.8, 0.6, 139) - 0.5) * 2);
-  return y < 4 ? y : 4;
+  terCut[1] = 0;
+  if (e >= 20) return e;
+  const D2 = terShoreDist(x, z);
+  let y = e;
+  if (D2 <= 0) {
+    if (e < 4) {
+      const q = Math.max(1 - Math.abs(e - 3), 0);
+      y = Math.max(e, 3) + q * q * 0.25;
+    }
+  } else {
+    const d = D2 / terWide(x, z);
+    let k = 1;
+    while (k < TER_BEACH.length - 1 && TER_BEACH[k][0] < d) k++;
+    const a = TER_BEACH[k - 1], b = TER_BEACH[k];
+    y = lerp(a[1], b[1], Math.min(1, (d - a[0]) / (b[0] - a[0])));
+  }
+  const bed = TER_MB - (D2 > 0 ? TER_MO : TER_MI) * D2;
+  if (D2 < -TER_MR1 || D2 >= TER_OUT || y <= bed) return y;
+  terNoiseG((x + TER_OX) * TER_CS + 7.3, (z + TER_OZ) * TER_CS + 2.1);
+  const c = Math.abs(_TG[0] - 0.5) / (TER_CS * Math.hypot(_TG[1], _TG[2]) || 1e-9);
+  if (c >= TER_MW1 * 2) return y;
+  const w = (1 - smoothstep(TER_MR0, TER_MR1, -D2)) * (1 - smoothstep(12, 20, y));
+  terCut[0] = bed;
+  terCut[1] = w * smoothstep(0, 1.5, y - bed);
+  return y + (bed - y) * w * (1 - smoothstep(TER_MW0, TER_MW1, c));
 }
+var terShoreGLSL = () => `
+float terH( ivec2 i ) { uint h = uint( i.x ) * 374761393u + uint( i.y ) * 668265263u + ${TER_SEED}u; h = ( h ^ ( h >> 13 ) ) * 1274126177u; return float( h ^ ( h >> 16 ) ) * 2.3283064365386963e-10; }
+vec3 terNG( vec2 p ) {
+  vec2 i = floor( p ), f = p - i, u = f * f * ( 3.0 - 2.0 * f ), g = 6.0 * f * ( 1.0 - f );
+  ivec2 q = ivec2( i );
+  float a = terH( q ), b = terH( q + ivec2( 1, 0 ) ) - a, c = terH( q + ivec2( 0, 1 ) ) - a, k = terH( q + ivec2( 1, 1 ) ) - a - b - c;
+  return vec3( a + b * u.x + c * u.y + k * u.x * u.y, g * ( vec2( b, c ) + k * u.yx ) );
+}
+vec3 terMG( vec2 w ) {                        // the coast mask, less its shoreline value, and its slope
+  vec2 X = w + vec2( ${TER_OX.toFixed(1)}, ${TER_OZ.toFixed(1)} );
+  return terNG( X * ${TER_MS.toExponential(9)} ) * vec3( 0.70, vec2( ${(0.7 * TER_MS).toExponential(9)} ) )
+    + terNG( X * ${(TER_MS * 2.35).toExponential(9)} + vec2( 11.7, 5.3 ) ) * vec3( 0.30, vec2( ${(0.3 * TER_MS * 2.35).toExponential(9)} ) ) - vec3( ${TER_COAST.toFixed(4)}, 0.0, 0.0 );
+}
+float terShoreY( vec2 l, vec2 c, float y ) {
+  vec2 w = l + c, r = abs( l ) / ${TER_R.toFixed(1)}, p = w;
+  // (hills and deep water are nowhere near a shore: the mesh is right there. By more on the far
+  //  ring, where one cell can reach from the sea to a hilltop)
+  bool far = max( r.x, r.y ) * ${TER_R.toFixed(1)} > ${(TER_C * TER_NI / 2 - 1).toFixed(1)};
+  if ( y > ( far ? 70.0 : 28.0 ) || y < ( far ? ${(0.5 - TER_DEEP).toFixed(1)} : -22.0 ) ) return y;
+  float f = 1.0 - smoothstep( ${TER_FADE0.toFixed(2)}, 0.995, max( r.x, r.y ) );       // (the rim sinks: terFillN)
+  vec3 m = terMG( w );
+  float D = -m.x / max( length( m.yz ), 1e-9 );
+  if ( D > 0.0 && D < ${TER_OUT.toFixed(1)} ) {
+    for ( int k = 0; k < 4; k ++ ) {
+      float q = max( length( m.yz ), 1e-9 ), s = clamp( -m.x / q, ${(-TER_OUT).toFixed(1)}, ${TER_OUT.toFixed(1)} );
+      p += m.yz / q * s;
+      if ( k == 3 || abs( s ) < 0.3 ) break;
+      m = terMG( p );
+    }
+    D = length( p - w );
+  }
+  if ( D <= 0.0 ) y = max( y, 4.0 );
+  else if ( D >= ${TER_OUT.toFixed(1)} ) y = ${(-TER_DEEP).toFixed(1)};
+  else {
+    float d = D / ( ( 0.80 + 0.62 * terNG( w / 430.0 + vec2( 3.1, -7.7 ) ).x ) * ( 1.0 - 0.40 * smoothstep( 0.50, 0.68, terNG( w / 640.0 + vec2( -5.2, 1.3 ) ).x ) ) );
+    y = ${(-TER_DEEP).toFixed(1)};
+${TER_BEACH.slice(1).map(([x1, y1], k) => {
+  const [x0, y0] = TER_BEACH[k];
+  return `    if ( d >= ${x0.toFixed(1)} && d < ${x1.toFixed(1)} ) y = mix( ${y0.toFixed(2)}, ${y1.toFixed(2)}, ( d - ${x0.toFixed(1)} ) / ${(x1 - x0).toFixed(1)} );`;
+}).join("\n")}
+  }
+  float bed = ${TER_MB.toFixed(2)} - ( D > 0.0 ? ${TER_MO.toFixed(3)} : ${TER_MI.toFixed(3)} ) * D;
+  if ( D > ${(-TER_MR1).toFixed(1)} && D < ${TER_OUT.toFixed(1)} && y > bed && y < 20.0 ) {
+    vec3 g = terNG( ( w + vec2( ${TER_OX.toFixed(1)}, ${TER_OZ.toFixed(1)} ) ) * ${TER_CS.toExponential(9)} + vec2( 7.3, 2.1 ) );
+    float c = abs( g.x - 0.5 ) / max( ${TER_CS.toExponential(9)} * length( g.yz ), 1e-9 );
+    y += ( bed - y ) * ( 1.0 - smoothstep( ${TER_MR0.toFixed(1)}, ${TER_MR1.toFixed(1)}, -D ) ) * ( 1.0 - smoothstep( 12.0, 20.0, y ) ) * ( 1.0 - smoothstep( ${TER_MW0.toFixed(1)}, ${TER_MW1.toFixed(1)}, c ) );
+  }
+  return mix( ${(-TER_DEEP).toFixed(1)}, y, f );
+}`;
 function terrainHeightAt(x, z) {
   const e = terrainElev(x, z);
   return e > 0 ? e : 0;
@@ -6200,6 +6369,19 @@ function terHorizon(x, y, z) {
   }
   return t;
 }
+function terGround(x, z, e, sl, dx, dz, fs) {
+  let g = e > 4 ? terGorge(x, z) : 0;
+  if (g > 0.98 && sl < 0.5) g = 1 + 0.98 * (1 - smoothstep(0.34, 0.74, Math.abs(terGorgeNoise(x, z) - 0.5) / TER_CW0));
+  natGround(x, z, e, e - 2.5 + (e > 0 && e < 14 ? 2.6 * terGreen(x, z) : 0), sl, dx, dz, g, 0, fs);
+}
+var _tpS = [0, 0];
+function terPaintAt(x, z) {
+  const d = TER_SLOPE_D;
+  _tpS[0] = (terDrawnElev(x + d, z) - terDrawnElev(x - d, z)) / (2 * d);
+  _tpS[1] = (terDrawnElev(x, z + d) - terDrawnElev(x, z - d)) / (2 * d);
+  terGround(x, z, terDrawnElev(x, z), Math.hypot(_tpS[0], _tpS[1]), _tpS[0], _tpS[1], terSlopeAt(x, z));
+  return _tpS;
+}
 function tcPaint(tc, n1, cell, gx0, gz0, hA, v0, kSlope, w, S) {
   const n = n1 - 1, col2 = S.col, nat = S.nat, mat = S.mat;
   for (let j = 0; j < n1; j++) for (let i = 0; i < n1; i++) {
@@ -6213,13 +6395,9 @@ function tcPaint(tc, n1, cell, gx0, gz0, hA, v0, kSlope, w, S) {
       const dx = (hR - hL) / (2 * d) * kSlope, dz = (hU - hD) / (2 * d) * kSlope;
       const sl = Math.sqrt(dx * dx + dz * dz);
       const fs = d === TER_SLOPE_D && kSlope === 1 && Math.min(hL, hR, hD, hU) > 4 ? sl : terSlopeAt(x, z);
-      let g = e > 4 ? terGorge(x, z) : 0;
-      if (g > 0.98 && sl < 0.5) g = 1 + 0.98 * (1 - smoothstep(0.34, 0.74, Math.abs(terGorgeNoise(x, z) - 0.5) / TER_CW0));
-      let cr = e < 14 ? terCrag(x, z) : 0;
-      natGround(x, z, e, e - 2.5 + 1.8 * cr, sl, dx, dz, g, 0, fs);
-      if (cr > 0) cr *= smoothstep(-26, -10, e) * (1 - smoothstep(9, 14, e)) * lerp(1, 0.86 * smoothstep(0.5, 0.7, natRot(x, z, 58, 0.6, 0.8, 149) + 0.22 * sl), smoothstep(1.8, 4.6, e));
-      tc.m[m4] = Math.round(255 * clamp01(Math.max(NAT_G[5], cr)));
-      tc.m[m4 + 1] = Math.round(255 * clamp01(NAT_G[6] * (1 - cr)));
+      terGround(x, z, e, sl, dx, dz, fs);
+      tc.m[m4] = Math.round(255 * clamp01(NAT_G[5]));
+      tc.m[m4 + 1] = Math.round(255 * clamp01(NAT_G[6]));
       tc.m[m4 + 2] = Math.round(255 * clamp01(NAT_G[7]));
       tc.m[m4 + 3] = Math.round(255 * clamp01(terHorizon(x, e, z)));
       tc.c[c7] = NAT_G[0];
@@ -6638,6 +6816,7 @@ _terLive = true;
 // src/world/shore.js
 import * as THREE23 from "three";
 var GROUND_S = 1024, GROUND_DEEP = -40;
+if (NATURE) islBuildAll();
 if (NATURE && seaShore) {
   let bake = null, map = null;
   natQuiet(() => {
@@ -6645,32 +6824,42 @@ if (NATURE && seaShore) {
     const half = ext.has("EXT_color_buffer_float") || ext.has("EXT_color_buffer_half_float");
     if (!half) return;
     map = new THREE23.WebGLRenderTarget(GROUND_S, GROUND_S, {
-      format: THREE23.RGFormat,
+      format: THREE23.RGBAFormat,
       type: THREE23.HalfFloatType,
+      depthBuffer: false,
       generateMipmaps: true,
       minFilter: THREE23.LinearMipmapLinearFilter,
       magFilter: THREE23.LinearFilter
     });
     const C2 = seaShore.U.seaGC.value;
-    const mat = new THREE23.ShaderMaterial({
+    const look = (near) => new THREE23.ShaderMaterial({
       side: THREE23.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE23.CustomBlending,
+      blendEquation: THREE23.MaxEquation,
+      blendSrc: THREE23.OneFactor,
+      blendDst: THREE23.OneFactor,
       uniforms: { uC: { value: C2 } },
-      vertexShader: `uniform vec2 uC; varying float vY;
-void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); vY = w.y;
-  gl_Position = vec4( ( w.xz - uC ) / ${seaShore.R.toFixed(1)}, 0.5 - w.y / 700.0, 1.0 ); }`,
-      fragmentShader: `varying float vY;
-void main() { gl_FragColor = vec4( vY, smoothstep( -0.7, 0.7, vY ), 0.0, 1.0 ); }`
+      vertexShader: `uniform vec2 uC; varying vec3 vP;
+void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); vP = vec3( w.x - uC.x, w.y, w.z - uC.y );
+  gl_Position = vec4( vP.xz / ${seaShore.R.toFixed(1)}, 0.0, 1.0 ); }`,
+      fragmentShader: `uniform vec2 uC; varying vec3 vP;
+${near ? terShoreGLSL() : ""}
+void main() { float y = ${near ? "terShoreY( vP.xz, uC, vP.y )" : "vP.y"};
+  gl_FragColor = vec4( y, smoothstep( -0.7, 0.7, y ), clamp( y, -14.0, 8.0 ), 1.0 ); }`
     });
+    const mat = look(false);
     const sc = new THREE23.Scene(), cam = new THREE23.Camera();
     sc.matrixWorldAutoUpdate = false;
     const floor = new THREE23.Mesh(new THREE23.PlaneGeometry(2, 2), new THREE23.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
       vertexShader: "void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }",
-      fragmentShader: `void main() { gl_FragColor = vec4( ${GROUND_DEEP.toFixed(1)}, 0.0, 0.0, 1.0 ); }`
+      fragmentShader: `void main() { gl_FragColor = vec4( ${GROUND_DEEP.toFixed(1)}, 0.0, -14.0, 1.0 ); }`
     }));
     floor.renderOrder = -1;
-    const ter = new THREE23.Mesh(terMesh.geometry, mat), isl2 = islMeshes.map((m) => new THREE23.Mesh(m.geometry, mat));
+    const ter = new THREE23.Mesh(terMesh.geometry, look(true)), isl2 = islMeshes.map((m) => new THREE23.Mesh(m.geometry, mat));
     for (const m of [floor, ter, ...isl2]) {
       m.frustumCulled = false;
       m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false;
@@ -6697,7 +6886,7 @@ void main() { gl_FragColor = vec4( vY, smoothstep( -0.7, 0.7, vY ), 0.0, 1.0 ); 
     if (G.dev) window.__SHORE = { map, bakes: () => n, at: (x, z) => {
       const b = new Uint16Array(4), t = (v, c) => Math.floor(((v - c) / (2 * seaShore.R) + 0.5) * GROUND_S);
       renderer.readRenderTargetPixels(map, t(x, ox), t(z, oz), 1, 1, b);
-      return [THREE23.DataUtils.fromHalfFloat(b[0]), THREE23.DataUtils.fromHalfFloat(b[1])];
+      return Array.from(b.subarray(0, 3), THREE23.DataUtils.fromHalfFloat);
     } };
   }
 }
@@ -6888,7 +7077,7 @@ varying vec3 vRel;                                // from the middle of the mesh
 varying vec4 vSw;                                 // the swell's slope, cloud light, gust
 varying vec2 vCd;                                 // calm (land about), depth for the haze`;
   const VERT = `
-${seaShore.PARS}
+${seaShore.PARS}${seaShore.PULL}
 uniform sampler2D uWind;
 uniform vec2 uO[5];
 uniform vec2 uMid0;
@@ -6915,6 +7104,7 @@ void main() {
   vSw = vec4( sl, cloudLight( vec3( w.x, h, w.y ), 0.30 * ( natN( w * 0.013 ) - 0.5 ) ), smoothstep( 0.22, 0.78, gust ) );
   vCd = vec2( calm, -mv.z );
   gl_Position = projectionMatrix * mv;
+  gl_Position.z += seaPull( h, seaLift( w, calm ) );
 }`;
   const FRAG = `
 ${seaShore.PARS}
@@ -7015,12 +7205,14 @@ void main() {
   float spark = ( 0.02 + 0.98 * h2 * h2 * hf ) * exp( -dot( zh, zh ) / ( 2.0 * var ) ) / ( 6.2832 * var ) / ( 4.0 * hy * hy * ( max( V.y, 0.0 ) + 0.5 * sig + 0.04 ) );
   // ── near land (1): how deep it is here, and hills that stand before the sun
   float A = 1.0, hit = 0.0, edge = 1.0, dp = 40.0;
-  vec2 uv = seaUV( w ), g = vec2( -40.0, 0.0 );
+  vec2 uv = seaUV( w );
   float in1 = seaIn( w );
   bool coast = in1 > 0.0 && textureLod( seaGround, uv, 7.0 ).g > 0.002;
   if ( coast ) {
-    g = textureGrad( seaGround, uv, dx / ${f(seaShore.R * 2, 1)}, dy / ${f(seaShore.R * 2, 1)} ).rg;
-    dp = max( mix( 40.0, vRel.y - g.x, in1 ), 0.0 );
+    // (near the shore its height cut off at +8: from far off, a pixel's average of the whole one
+    //  is pulled up by the hills behind the beach)
+    vec4 g = textureGrad( seaGround, uv, dx / ${f(seaShore.R * 2, 1)}, dy / ${f(seaShore.R * 2, 1)} );
+    dp = mix( 40.0, vRel.y - mix( g.r, g.b, smoothstep( -13.5, -11.0, g.b ) ), in1 );
     float st = 14.0, hill = 0.0;
     for ( int k = 0; k < 7; k ++ ) {
       vec3 m = vec3( w.x, vRel.y, w.y ) + uNatSun * st;
@@ -7063,16 +7255,32 @@ void main() {
   }
   // ── near land (2)
   if ( coast ) {
+    // the waterline: cusps in the sand; and every wave runs a little way up it and slides back
+    float zone = natN( w * 0.0044 + 3.7 ), wob = natN( w * 0.055 + 11.0 ), lip = 0.0;
+    if ( dp < 3.0 ) {
+      float run = 0.0;
+      for ( int k = 0; k < 2; k ++ ) {
+        float u = fract( seaT * 0.075 + zone * 1.5 + 0.5 * float( k ) ) / 0.46;
+        float s = smoothstep( 0.0, 0.24, u ) * ( 1.0 - smoothstep( 0.24, 1.0, u ) );
+        run = max( run, s ); lip = max( lip, s * ( 1.0 - 0.5 * u ) );
+      }
+      dp += ( ( wob - 0.5 ) * 0.55 + ( natN( w * 0.19 + 5.0 ) - 0.5 ) * 0.22 + 0.42 * run * ( 0.45 + 0.9 * wob ) ) * ( 1.0 - smoothstep( 1.0, 3.0, dp ) );
+    }
+    dp = max( dp, 0.0 );
     // the body of the water: turquoise over a shelf, clear at the edge
     vec3 shoal = seaLit * vec3( 1.25, 1.75, 1.18 ) + vec3( 0.004, 0.020, 0.012 );
     water = mix( water, shoal, 0.90 * exp( -max( dp - 1.5, 0.0 ) * 0.115 ) );
     A = mix( 1.0 - exp( -dp * 0.34 ), 1.0, smoothstep( 7.0, 11.0, dp ) );
-    // the land mirrored: march the reflected ray over the height map
-    vec3 M = vec3( R.x, max( R.y * 0.75, 0.015 ), R.z );
+    // the land mirrored: march the reflected ray over the height map. Hills only: they are dark,
+    // while a beach is as bright as the sky. And off half the ripples' tilt: off the whole of
+    // it a hill came back as dark flecks, and in clear water they lay on the sand like dirt
+    vec3 M = reflect( -V, normalize( vec3( -0.5 * q.x, 1.0, -0.5 * q.y ) ) );
+    M.y = max( abs( M.y ) * 0.75, 0.015 );
     float st = 10.0;
     for ( int k = 0; k < 8; k ++ ) {
       vec3 m = vec3( w.x, vRel.y, w.y ) + M * st;
-      hit = max( hit, smoothstep( -3.0, 9.0, textureLod( seaGround, seaUV( m.xz ), 1.5 + 0.35 * float( k ) ).r - m.y ) );
+      float y = textureLod( seaGround, seaUV( m.xz ), 1.5 + 0.35 * float( k ) ).r;
+      hit = max( hit, smoothstep( -3.0 - 0.05 * st, 9.0 + 0.15 * st, y - m.y ) * smoothstep( 5.0, 13.0, y ) );
       st *= 1.62;
     }
     hit *= in1;
@@ -7081,16 +7289,24 @@ void main() {
       vec2 tx = vec2( 1.0 / 1024.0, 0.0 );
       float steep = length( vec2( textureLod( seaGround, uv + tx.xy, 0.0 ).r, textureLod( seaGround, uv + tx.yx, 0.0 ).r ) - textureLod( seaGround, uv, 0.0 ).r ) / 4.25;
       float rough = smoothstep( 0.22, 0.60, steep );
-      float zone = natN( w * 0.0105 + 3.7 ), wob = natN( w * 0.055 + 11.0 );
       float net = smoothstep( 0.30, 0.86, lace + 0.12 ), sf = 0.0;
+      // (a breaker goes by the lie of the bed, not by its every pit: off the depth itself its line
+      //  closed into a little white blob round each. And its foam trails some ten units behind it,
+      //  however flat the bed: by depth alone a level pocket between two beaches filled up white)
+      float b0 = textureLod( seaGround, uv, 2.6 ).b;
+      float lie = length( vec2( textureLod( seaGround, uv + 6.0 * tx.xy, 2.6 ).b, textureLod( seaGround, uv + 6.0 * tx.yx, 2.6 ).b ) - b0 ) / 25.5;
+      float db = mix( vRel.y - b0, dp, smoothstep( 0.12, 0.30, lie ) );        // (off a steep coast there is no room for it: the depth itself)
+      float thin = max( 1.25, 0.10 / max( lie, 0.012 ) ), some = smoothstep( 0.008, 0.034, lie );
+      float soft = min( dw, 1.5 );                    // (a line never thinner than a pixel, or from afar it is a row of dashes)
       for ( int k = 0; k < 2; k ++ ) {
-        float lap = fract( seaT * 0.075 + zone * 1.9 + 0.5 * float( k ) );
-        float dl = 4.4 * ( 1.0 - lap ) + ( wob - 0.5 ) * 1.5 * ( 1.0 - lap );
+        float lap = fract( seaT * 0.075 + zone * 1.5 + 0.5 * float( k ) );
+        float dl = 4.4 * ( 1.0 - lap ) + ( wob - 0.5 ) * 0.9 * ( 1.0 - lap );
         float ride = smoothstep( 0.02, 0.30, lap ) * ( 1.0 - smoothstep( 0.90, 1.0, lap ) );
-        sf = max( sf, ride * smoothstep( dl - 0.16, dl + 0.06, dp ) * exp( -max( dp - dl, 0.0 ) * 1.25 ) * mix( 1.0, net, clamp( ( dp - dl ) * 3.0, 0.0, 0.85 ) ) );
+        sf = max( sf, ride * smoothstep( dl - 0.16 - soft, dl + 0.06 + 0.5 * soft, db ) * exp( -max( db - dl, 0.0 ) * thin ) * mix( 1.0, net, clamp( ( db - dl ) * 3.0, 0.0, 0.85 ) ) );
       }
-      sf *= 0.35 + 0.65 * smoothstep( 0.30, 0.70, natN( w * 0.017 + 21.0 ) );
-      sf = max( sf, ( 1.0 - smoothstep( 0.06, 0.50 + 0.5 * wob, dp ) ) * ( 0.55 + 0.45 * net ) );
+      sf *= some * ( 0.35 + 0.65 * smoothstep( 0.30, 0.70, natN( w * 0.017 + 21.0 ) ) );
+      // (the edge itself: white while a wave runs up, only a trace of it as the water slides back)
+      sf = max( sf, ( 1.0 - smoothstep( 0.05, 0.26 + 0.42 * wob * ( 0.4 + lip ) + soft, dp ) ) * ( 0.16 + 0.84 * lip ) * ( 0.45 + 0.55 * net ) );
       sf = max( sf, rough * ( 1.0 - smoothstep( 0.4, 5.5, dp ) ) * net * 0.95 );
       // (far off the whole of it is thinner than a pixel: an even pale edge, or it comes out as dots)
       sf = mix( sf, 0.42 * ( 1.0 - smoothstep( 0.1, 1.0 + dw, dp ) ), smoothstep( 0.35, 1.3, dw ) );
@@ -7647,6 +7863,7 @@ var RV_CORE_M = 1.6;
 var RV_CORE_RUN0 = 1.5 * TER_C, RV_CORE_RUN1 = 2.5 * TER_C;
 var RV_CORE_EDGE = 2.5;
 var RV_MOUTH = 0.5;
+var RV_MOUTH_D = 1.9;
 var RV_DRAPE = 1;
 var RV_FAR_EDGE = 4;
 var RV_FAR_DEPTH = 3;
@@ -7718,6 +7935,9 @@ if (NATURE) {
       cL: new Float32Array(RV_CN * RV_CN),
       cFx: new Float32Array(RV_CN * RV_CN),
       cFz: new Float32Array(RV_CN * RV_CN),
+      // the cut to the sea: its water line, and how much of a cut there is (0..1)
+      cM: new Float32Array(RV_CN * RV_CN),
+      cK: new Float32Array(RV_CN * RV_CN),
       // distance to the centre line, core half-width, the width the river shows from afar
       cD: new Float32Array(RV_CN * RV_CN),
       cH: new Float32Array(RV_CN * RV_CN),
@@ -7796,7 +8016,7 @@ if (NATURE) {
       transparent: true,
       depthWrite: false
     });
-    rvMat.customProgramCacheKey = () => "vs-rivers-2";
+    rvMat.customProgramCacheKey = () => "vs-rivers-3";
     rvMat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, HAZE_U, rvU);
       sh.vertexShader = sh.vertexShader.replace("#include <common>", `#include <common>
@@ -7806,9 +8026,10 @@ attribute vec4 rvEdge;
 varying vec4 vRv;
 varying vec2 vRvF;
 varying vec4 vRvE;
-varying vec3 vRvP;`).replace("#include <begin_vertex>", `#include <begin_vertex>
+varying vec3 vRvP;${seaShore.PULL}`).replace("#include <begin_vertex>", `#include <begin_vertex>
 vRv = rvData; vRvF = rvFlow; vRvE = rvEdge;
-vRvP = ( modelMatrix * vec4( position, 1.0 ) ).xyz;`);
+vRvP = ( modelMatrix * vec4( position, 1.0 ) ).xyz;`).replace("#include <project_vertex>", `#include <project_vertex>
+gl_Position.z += seaPull( vRvP.y, 1.6 );`);
       sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
 uniform float rvTime;
 uniform sampler2D rvRip;
@@ -7945,10 +8166,12 @@ vec3 rvSky( vec3 d ) {
       const x = ix * R.step, z = iz * R.step;
       R.cIX[s] = ix;
       R.cIZ[s] = iz;
-      const e = terrainElev(x, z), g = terGorge(x, z);
+      const e = terDrawnElev(x, z), g = terGorge(x, z);
       R.cE[s] = e;
       R.cG[s] = g;
-      if (g < RV_G0 * 0.8 || e < 0) {
+      R.cM[s] = terCut[0] + RV_MOUTH_D;
+      R.cK[s] = terCut[1];
+      if (g < RV_G0 * 0.8 || e < -14) {
         R.cB[s] = 0;
         R.cL[s] = RV_LOW;
         R.cFx[s] = 0;
@@ -8008,9 +8231,9 @@ vec3 rvSky( vec3 d ) {
       const coarse = R === RC2;
       for (let j = 0; j < R.n1; j++) for (let i = 0; i < R.n1; i++) {
         const ix = gx0 + i - R.h, iz = gz0 + j - R.h, s = slot(ix, iz), q = R.v0 + j * R.n1 + i;
-        const g = R.cG[s], e = R.cE[s];
+        const g = R.cG[s], e = R.cE[s], ck = R.cK[s], cm = R.cM[s];
         let lv = R.cL[s], mr = 0, mb = 0, mo = 0, e0 = 0, e1 = 0, kg = 0, bank = R.cB[s], tr0 = NaN;
-        if (g > RV_G0 && e > 0) {
+        if (g > RV_G0 && (e > 0 || ck > 0)) {
           let m = smoothstep(RV_G0, RV_G1, g);
           if (coarse) {
             m *= 1 - smoothstep(RV_RIM0, RV_RIM1, Math.max(Math.abs(i - R.h), Math.abs(j - R.h)) / R.h);
@@ -8020,6 +8243,7 @@ vec3 rvSky( vec3 d ) {
           const k = 1 - smoothstep(hc * 0.55, hc * 1.15, dc);
           if (m > 0 && coarse) {
             const cv = R.cV[s];
+            if (ck > 0) m *= 1 - ck * (1 - smoothstep(RV_LOW0, RV_LOW1, cm));
             mb = m;
             e0 = cv - RV_FAR_EDGE;
             e1 = cv + RV_FAR_EDGE;
@@ -8045,6 +8269,7 @@ vec3 rvSky( vec3 d ) {
             kg = Math.max(k, (1 - cf) * (1 - smoothstep(hc * 1.15 + RV_CORE_RUN0, hc * 1.15 + RV_CORE_RUN1, dc)));
             const core = Math.max(e + RV_CORE_D, mean + RV_CORE_M);
             if (kg > 0 && core > lv) lv += (core - lv) * kg;
+            if (ck > 0) lv += (cm - lv) * ck;
             mb = m * smoothstep(RV_LOW0, RV_LOW1, lv);
             mo = mb * cf;
             mr = mb * (k + (1 - k) * cf);
@@ -8052,7 +8277,7 @@ vec3 rvSky( vec3 d ) {
             e1 = hc + RV_CORE_EDGE;
           }
         }
-        if (e <= 0) lv = RV_MOUTH;
+        if (e <= 0 && !(ck > 0)) lv = RV_MOUTH;
         else if (mo <= 0 && kg <= 0 && lv > e - 0.5) lv = e - 0.5;
         wL[q] = lv;
         wM[q] = mr;
@@ -8087,11 +8312,17 @@ vec3 rvSky( vec3 d ) {
         fx *= k;
         fz *= k;
       }
+      let d = RV_FAR_DEPTH;
+      if (R === RF) {
+        d = wL[q] - wE[q];
+        const h = N1 >> 1, u = Math.max(Math.abs(i - h), Math.abs(j - h)) / h;
+        if (d > 0) d += (RV_FAR_DEPTH - d) * smoothstep(0.55, 1, u);
+      }
       const B = dVB, o = v * RV_STRIDE;
       B[o] = rvLX[q];
       B[o + 1] = wL[q];
       B[o + 2] = rvLZ[q];
-      B[o + 3] = R === RC2 ? RV_FAR_DEPTH : wL[q] - wE[q];
+      B[o + 3] = d;
       B[o + 4] = wB[q];
       B[o + 5] = wO[q];
       B[o + 6] = Math.max(0, wH[q] - wL[q]);
@@ -11133,8 +11364,7 @@ function plant(L, s, t, u, v, birth) {
     } else return;
   } else {
     const clump = natNoiseRot(x, z, 46, 0.423, 0.906, 71);
-    const glade = natNoiseRot(x, z, 130, -0.616, 0.788, 73);
-    const cl0 = 0.45 + 0.85 * smoothstep(0.22, 0.68, clump), gl = smoothstep(0.16, 0.32, glade);
+    const cl0 = 0.45 + 0.85 * smoothstep(0.22, 0.68, clump), gl = forestGlade(x, z);
     const dRip = Math.max(dens, rip * 0.75) * (1 - flo) + rip * 0.8 * flo;
     const cl = lerp(cl0, 1.55 * smoothstep(0.46, 0.68, clump), 0.88 * (1 - smoothstep(0.4, 0.85, dRip * (1 - 0.6 * flo)))) * gl;
     let p = Math.pow(dRip, 0.75) * cl * (1 - 0.82 * flo);
@@ -20142,6 +20372,7 @@ if (G.dev) window.__DEV = {
   // terrain: the field itself, plus the handles a probe needs to compare the
   // rendered mesh against it and to read the latched warning
   terrainElev,
+  terDrawnElev,
   terrainHeightAt,
   groundHeightAt,
   terGorge,
