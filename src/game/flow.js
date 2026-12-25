@@ -222,7 +222,7 @@ function launchComplete() {
   paintScreens();
 }
 
-/** P, and the pause overlay's own click. */
+/** Esc, and the pause overlay's own click. */
 function togglePause() {
   if (G.mode === 'mp') return;          // one player cannot stop a shared world
   if (G.state === 'playing') { G.state = 'paused'; G.timeScale = 0; }
@@ -244,10 +244,14 @@ function screenClick() {
 }
 screensEl.addEventListener('click', screenClick);
 
-// P is the last free key (SPACE lock, F missile, X/LMB guns, C flares). Edge-
-// triggered with e.repeat filtered; the flag is consumed at order 98.
+// Esc pauses and resumes. Edge-triggered with e.repeat filtered; the flag is consumed at
+// order 98. Only a press made IN the fight (or on the pause card) counts: any key skips the
+// launch, Esc too, and that press must not pause the fight it opens. In a multiplayer match
+// Esc is mp/match.js's (twice = leave) and togglePause() does nothing.
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyP' && !e.repeat) _wantPause = true;
+  if (e.code !== 'Escape' || (G.state !== 'playing' && G.state !== 'paused')) return;
+  e.preventDefault();                   // …and a full-screen window stays full screen
+  if (!e.repeat) _wantPause = true;
 });
 
 /** Begin a slow-motion beat, `hold` real seconds long at SLOMO_SCALE. */

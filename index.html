@@ -574,7 +574,7 @@ addEventListener('unhandledrejection', e => __logErr('promise: ' + e.reason));
   <div class="scr" id="scPause">
     <div class="kick">SIMULATION HELD</div>
     <h1 class="sm">PAUSED</h1>
-    <div class="sub">PRESS P OR CLICK TO RESUME</div>
+    <div class="sub">PRESS ESC OR CLICK TO RESUME</div>
     <!-- the pause card is where a pilot actually looks up a binding: the start-screen
          strip is gone the moment they click to fly -->
     <div class="ctrlgrid" id="ctrlGrid"></div>
@@ -2254,7 +2254,7 @@ var CONTROLS = [
     { k: "V", d: "VIEW: CHASE / COCKPIT / HUD", strip: false },
     // pause card only: V
     // does nothing on the menu
-    { k: "P", d: "PAUSE" },
+    { k: "ESC", d: "PAUSE" },
     { k: "SND", d: "MUTE (CLICK IT)", strip: false }
   ] }
 ];
@@ -18057,7 +18057,9 @@ function screenClick() {
 }
 screensEl.addEventListener("click", screenClick);
 addEventListener("keydown", (e) => {
-  if (e.code === "KeyP" && !e.repeat) _wantPause = true;
+  if (e.code !== "Escape" || G.state !== "playing" && G.state !== "paused") return;
+  e.preventDefault();
+  if (!e.repeat) _wantPause = true;
 });
 function slowMo(hold) {
   _slomoT = 0;

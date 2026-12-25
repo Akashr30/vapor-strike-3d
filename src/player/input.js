@@ -77,7 +77,7 @@ const CONTROLS = [
   { g: 'SYSTEM', items: [
     { k: 'V',   d: 'VIEW: CHASE / COCKPIT / HUD', strip: false },   // pause card only: V
                                                                  // does nothing on the menu
-    { k: 'P',   d: 'PAUSE' },
+    { k: 'ESC', d: 'PAUSE' },
     { k: 'SND', d: 'MUTE (CLICK IT)', strip: false },
   ] },
 ];

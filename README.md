@@ -29,7 +29,7 @@ single-player; it loads Three.js from the web, so you need to be online.
 | X / left mouse button | Guns |
 | C | Flares, to shake off a missile (3 per wave) |
 | V | Switch view: chase / cockpit / HUD |
-| P | Pause |
+| Esc | Pause (in a multiplayer match: press it twice to leave) |
 
 ## Multiplayer
 
