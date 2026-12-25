@@ -2,12 +2,12 @@
 
 import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
-import { camera, scene } from '../render/renderer.js';
+import { camera, renderer, scene } from '../render/renderer.js';
 import { NATURE, natQuiet, natRng } from '../world/nature.js';
 import { HAZE_U, SKY_GLSL } from '../world/haze.js';
 import { cldSky } from '../world/world.js';
-import { CLOUD_TEX } from '../world/cloudArt.js';
-import { CLOUD_LIGHT } from '../world/clouds.js';
+import { CLOUD_LIGHT, CLOUD_TEX } from '../world/cloudArt.js';
+import { CN_MID, cloudNear } from '../world/cloudNear.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: SOOT — burning fuel, dark smoke, spray and dirt  (order 91.2, NATURE only)
@@ -23,7 +23,8 @@ import { CLOUD_LIGHT } from '../world/clouds.js';
 //  • it is lit by the same sun and sky as the clouds, so it belongs to the hour.
 //  • all puffs are drawn in ONE order, far to near. They are dealt into two draws: those a
 //    cloud stands in front of go before the clouds, the rest after them, so a trail
-//    passes behind one cloud and in front of the next.
+//    passes behind one cloud and in front of the next. (Of a cloud near enough to fly into
+//    there is a picture that knows how deep it lies: it hides them pixel by pixel.)
 // White water, dirt and flying scraps of metal are puffs too, only of another shade.
 //
 // What burns, falls and crashes is crash.js's business; this module only knows puffs.
@@ -115,17 +116,17 @@ if (NATURE) natQuiet(() => {
 
   // ── drawing ──
   const quad = new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3), ix = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3]), 1);
-  const mat = new THREE.ShaderMaterial({ uniforms: { ...HAZE_U, uPuff: CLOUD_TEX.uPuff, ...CLOUD_LIGHT, uFogR: { value: new THREE.Vector2(500, 2800) }, uNear: { value: 1 }, uAmbS: { value: new THREE.Color() } },
+  const mat = new THREE.ShaderMaterial({ uniforms: { ...HAZE_U, uPuff: CLOUD_TEX.uPuff, ...CLOUD_LIGHT, uFogR: { value: new THREE.Vector2(500, 2800) }, uNear: { value: 1 }, uAmbS: { value: new THREE.Color() }, uMist: { value: cloudNear.tex }, uMistPx: { value: new THREE.Vector2() } },
     transparent: true, premultipliedAlpha: true, depthWrite: false,
     vertexShader: `
 attribute vec4 aP;                                // centre, radius
 attribute vec4 aQ;                                // turn, heat, how solid, how worn (a scrap: how far tumbled)
 attribute vec4 aR;                                // tone, brown (-1 = water), seed (2… = a scrap), foot
 uniform vec2 uFogR; uniform float uNear;
-varying vec2 vU; varying vec4 vQ, vR, vHz; varying vec3 vSun, vUp; varying float vOver;
+varying vec2 vU; varying vec4 vQ, vR, vHz; varying vec3 vSun, vUp; varying float vOver, vFar;
 ${SKY_GLSL}
 void main() {
-  vec3 e = cameraPosition - aP.xyz; float d = max( length( e ), 0.01 ); e /= d;
+  vec3 e = cameraPosition - aP.xyz; float d = max( length( e ), 0.01 ); e /= d; vFar = d;
   // it stands upright in the world, however the jet banks
   vec3 r = normalize( vec3( e.z, 0.0, -e.x ) + vec3( 1e-4, 0.0, 0.0 ) ), u = cross( e, r );
   float c = cos( aQ.x ), s = sin( aQ.x ), scrap = step( 1.5, aR.z ), wet = step( aR.y, -0.5 );
@@ -141,9 +142,16 @@ void main() {
   gl_Position = vQ.z > 0.004 ? projectionMatrix * viewMatrix * vec4( w, 1.0 ) : vec4( 0.0, 0.0, 2.0, 1.0 );   // (nothing to see: not drawn)
 }`,
     fragmentShader: `
-uniform sampler2D uPuff;
+uniform sampler2D uPuff, uMist;
+uniform vec2 uMistPx;                             // (0: no cloud is near)
 uniform vec3 uSunT, uAmbT, uAmbS;
-varying vec2 vU; varying vec4 vQ, vR, vHz; varying vec3 vSun, vUp; varying float vOver;
+varying vec2 vU; varying vec4 vQ, vR, vHz; varying vec3 vSun, vUp; varying float vOver, vFar;
+/* what a near cloud leaves of it (cloudNear.js): all of what is before its mist, none of what is behind */
+float clear() {
+  if ( uMistPx.x == 0.0 ) return 1.0;
+  vec4 m = texture2D( uMist, gl_FragCoord.xy * uMistPx );
+  return m.a < 0.01 ? 1.0 : 1.0 - min( m.a, 1.0 ) * smoothstep( -8.0, 8.0, vFar - m.z / m.a * 1000.0 );
+}
 /* burning fuel by its heat: dark red, orange, yellow, nearly white */
 vec3 flame( float t ) { float g = clamp( ( t - 0.20 ) / 1.15, 0.0, 1.0 ), b = clamp( ( t - 0.70 ) / 1.05, 0.0, 1.0 ); return vec3( smoothstep( 0.02, 0.55, t ), 0.92 * g * sqrt( g ), 0.72 * b * b ); }
 void main() {
@@ -151,7 +159,7 @@ void main() {
     vec2 q = vU + vec2( 0.35 * vU.y * ( vR.z * 4.0 - 10.0 ), 0.0 );
     if ( max( abs( q.x ) * 0.87 + q.y * 0.5, -q.y ) > 0.5 ) discard;
     vec3 c = vR.x * ( uSunT + uAmbT ) + uSunT * 0.55 * pow( abs( sin( vQ.w * 0.5 + vR.z * 9.0 ) ), 24.0 );
-    gl_FragColor = vec4( mix( c, vHz.rgb, vHz.a ) + flame( vQ.y ) * 0.8, 1.0 );
+    gl_FragColor = vec4( mix( c, vHz.rgb, vHz.a ) + flame( vQ.y ) * 0.8, 1.0 ) * clear();
     return;
   }
   float rr = dot( vU, vU );
@@ -177,7 +185,7 @@ void main() {
   // the outside of a billow goes dark first, the creases glow on
   float t = 1.80 * vQ.y - 1.02 * clamp( ( h - 0.24 ) * 1.8, 0.0, 1.0 ) - 0.30 * rr, m = smoothstep( 0.04, 0.50, t );
   col = col * ( 1.0 - 0.9 * m ) + flame( t ) * ( 1.0 - 0.6 * vHz.a );
-  gl_FragColor = vec4( col * al, al * ( 1.0 - 0.30 * m ) );
+  gl_FragColor = vec4( col * al, al * ( 1.0 - 0.30 * m ) ) * clear();
 }` });
   /** One draw: room for every puff, in the order it is given them. */
   const deal = (order) => {
@@ -208,7 +216,7 @@ void main() {
       let nc = 0;
       for (let i = 0; cldSky.on && i < cldSky.n && nc < 48; i++) {
         const dx = cldSky.x[i] - cx, dy = cldSky.y[i] - cy, dz = cldSky.z[i] - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz), w = cldSky.w[i];
-        if (d > far || d < 0.5 * w || dx * _f.x + dy * _f.y + dz * _f.z < 0) continue;
+        if (d > far || d < CN_MID || dx * _f.x + dy * _f.y + dz * _f.z < 0) continue;
         CL[nc * 5] = dx / d; CL[nc * 5 + 1] = dy / d; CL[nc * 5 + 2] = dz / d; CL[nc * 5 + 3] = d; CL[nc * 5 + 4] = d / Math.sqrt(d * d + w * w);
         nc++;
       }
@@ -225,6 +233,7 @@ void main() {
         B.Q[o + 3] = scrap ? age * A.wear[i] : A.worn[i] + A.wear[i] * u * u;
         B.R[o] = A.tone[i] * (1 + A.pale[i] * u); B.R[o + 1] = A.brown[i]; B.R[o + 2] = A.seed[i]; B.R[o + 3] = A.foot[i];
       }
+      if (cloudNear.on) { renderer.getDrawingBufferSize(mat.uniforms.uMistPx.value); mat.uniforms.uMistPx.value.set(1 / mat.uniforms.uMistPx.value.x, 1 / mat.uniforms.uMistPx.value.y); } else mat.uniforms.uMistPx.value.set(0, 0);
       mat.uniforms.uFogR.value.set(scene.fog.near, scene.fog.far);
       // soot takes the blue out of a day sky's light; the purple of dusk it keeps
       const a = CLOUD_LIGHT.uAmbT.value, l = 0.30 * a.r + 0.59 * a.g + 0.11 * a.b, c = 1 - 0.8 * Math.min(1, Math.max(0, (a.b - a.r) * 2.2));

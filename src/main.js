@@ -32,6 +32,7 @@ import './world/shore.js';
 import './world/seaArt.js';
 import './world/waves.js';
 import './world/cloudArt.js';
+import './world/cloudNear.js';
 import './world/clouds.js';
 import './world/rivers.js';
 import './world/carrier.js';
@@ -136,6 +137,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   90   camera         chase pose + FOV                  (CAMERA)
 //   90.5 launchcam      catapult / menu camera            (CARRIER)
 //   91   camshake       lens rattle on top of the pose    (EFFECTS/FX)
+//   91.1 cloudDeal      who is a card, who is flown into: sort, draw the near ones  (CLOUDS, nature layer)
 //   91.2 soot           smoke and fire: move, sort, draw  (SOOT, nature layer)
 //   91.5 flare          sun lens flare                    (ATMOSPHERE)
 //   92   enemybars      billboarded health bars           (ENEMIES)
@@ -148,7 +150,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   99.5 telemetry      session stats to the dashboard    (TELEMETRY)
 //   99.9 naturewarm     one-frame shader warm-up at boot  (NATURE, world/natureWarm.js)
 //
-// The nature layer (30.5/32.5/34.5/35/36/36.5/38/82/91.2/99.9) is registered only when NATURE is on (?nature=0 leaves
+// The nature layer (30.5/32.5/34.5/35/36/36.5/38/82/91.1/91.2/99.9) is registered only when NATURE is on (?nature=0 leaves
 // the table exactly as it was); every multiplayer system returns on its first line
 // unless a lobby or match is open.
 //

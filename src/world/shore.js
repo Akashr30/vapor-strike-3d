@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
 import { renderer } from '../render/renderer.js';
 import { NATURE, natQuiet } from './nature.js';
-import { natBake } from './landArt.js';
+import { natBake, natCompile } from './landArt.js';
 import { seaShore } from './ocean.js';
 import { islBuildAll, islGen, islMeshes } from './world.js';
 import { _terOX, _terOZ, terMesh, terShoreGLSL } from './terrain.js';
@@ -60,6 +60,7 @@ void main() { float y = ${near ? 'terShoreY( vP.xz, uC, vP.y )' : 'vP.y'};
     floor.renderOrder = -1;
     const ter = new THREE.Mesh(terMesh.geometry, look(true)), isl = islMeshes.map((m) => new THREE.Mesh(m.geometry, mat));
     for (const m of [floor, ter, ...isl]) { m.frustumCulled = false; m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false; sc.add(m); }
+    natCompile(map, sc, cam);
     bake = natBake(map, () => {
       C.set(_terOX, _terOZ);
       ter.geometry = terMesh.geometry;           // the terrain draws from two copies in turn

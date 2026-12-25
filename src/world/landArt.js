@@ -140,6 +140,12 @@ function natBake(rt, draw) {
   _baked.push(run); run();
   return run;
 }
+/** Hand every program of a scene to the driver at once, for drawing into rt: it builds them side by side.
+ *  (First used one after the other, they take up to three times as long, and that is loading time.) */
+function natCompile(rt, sc, cam) {
+  const keep = renderer.getRenderTarget();
+  renderer.setRenderTarget(rt); renderer.compile(sc, cam); renderer.setRenderTarget(keep);
+}
 
 /** Uniform slots shared by every material that samples the sheets. */
 const LAND_TEX = { uRock: { value: null }, uGnd: { value: null }, uCan: { value: null } };
@@ -176,4 +182,5 @@ export {
   LAND_TEX,
   TILE_GLSL,
   natBake,
+  natCompile,
 };

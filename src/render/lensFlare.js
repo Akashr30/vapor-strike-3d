@@ -134,7 +134,7 @@ let _flOccI = 0, _flFade = 0, _flOccF = 1, _flCldF = 1;
  */
 function flareCloudCover() {
   const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
-  let cover = 0;
+  let cover = late.cldVeil;                                  // (0 but in or near a cloud one can fly into)
   for (let i = 0; i < late.CLD_N; i++) {
     const ex = late.cldX[i] - cx, ey = late.cldY[i] - cy, ez = late.cldZ[i] - cz;
     const t = ex * SUN_DIR.x + ey * SUN_DIR.y + ez * SUN_DIR.z;

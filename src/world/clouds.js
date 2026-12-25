@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
-import { clamp01, lerp, smoothstep } from '../core/math.js';
+import { lerp, smoothstep } from '../core/math.js';
 import { camera, scene } from '../render/renderer.js';
 import { SUN_DIR, skyMat } from '../render/sky.js';
 import { NATURE, natHash, natNoise, natQuiet } from './nature.js';
@@ -10,10 +10,11 @@ import { HAZE_U, SKY_GLSL } from './haze.js';
 import { seaShore } from './ocean.js';
 import { NAT_CLD, SUN_U } from './land.js';
 import { cldMat, cldSky } from './world.js';
-import { CLD_AZ, CLD_DEEP, CLD_EL, CLD_KINDS, CLD_MID, CLD_VH, CLD_VW, CLOUD_TEX } from './cloudArt.js';
+import { CLD_AZ, CLD_BOX, CLD_DEEP, CLD_EL, CLD_KINDS, CLD_MID, CLD_VH, CLD_VW, CLOUD_COL, CLOUD_LIGHT, CLOUD_TEX } from './cloudArt.js';
+import { CN_IN, CN_MAX, CN_MID, CN_OUT, cloudNear } from './cloudNear.js';
 
 // ══════════════════════════════════════════════════════════════
-// SECTION: CLOUDS — a sky of cumulus out to the horizon  (order 30.5, NATURE only)
+// SECTION: CLOUDS — a sky of cumulus out to the horizon  (orders 30.5 and 91.1, NATURE only)
 //
 // The classic layer keeps 34 cards round the jet and drops each one back in ahead of it
 // somewhere. Its bookkeeping still runs (it draws from the game's random numbers), but it
@@ -28,11 +29,10 @@ import { CLD_AZ, CLD_DEEP, CLD_EL, CLD_KINDS, CLD_MID, CLD_VH, CLD_VW, CLOUD_TEX
 //    is asked for what THIS eye's ray meets, and the four agree: no seeing double, and the
 //    crowns slide over each other as you pass. Small billows sharpen what is near. Sun and
 //    sky light were photographed apart, so they are coloured here by the hour.
+//  • one that comes close is no card any more but the cloud itself: cloudNear.js.
 // The same list shades the ground and the sea (SUN_U, see land.js) and dims the lens flare
 // (cldSky, through world.js). Decoration only: nothing here is solid or on radar.
 // ══════════════════════════════════════════════════════════════
-/** The sun's and the sky's light on them, by the hour: smoke is lit by the same (fx/soot.js). */
-const CLOUD_LIGHT = { uSunT: { value: new THREE.Color() }, uAmbT: { value: new THREE.Color() } };
 if (NATURE) natQuiet(() => {
   // big clouds stand in wide cells, small ones between them in narrow cells, nearer by only
   const GRIDS = [{ cell: 620, far: 5000, w0: 112, w1: 150, k0: 1.5, k1: 5, salt: 0 }, { cell: 330, far: 3300, w0: 46, w1: 66, k0: 0, k1: 2.6, salt: 200 }];
@@ -122,12 +122,11 @@ void main() {
     fragmentShader: `
 ${seaShore.PARS}
 uniform sampler2D uViews, uPuff;
-uniform vec3 uSunT, uAmbT;
 uniform vec2 uFogR;
 varying vec3 vP0, vP1, vP2, vP3, vV0, vV1, vV2, vV3;
 varying vec4 vWt, vK;
 varying vec3 vW, vF, vS;
-${SKY_GLSL}
+${SKY_GLSL}${CLOUD_COL}
 vec2 inTile( vec2 g, vec2 tile ) { return ( tile + clamp( g / vec2( ${f(CLD_VW)}, ${f(CLD_VH)} ) + 0.5, 0.015, 0.985 ) ) / vec2( ${f(CLD_AZ)}, ${f(CLD_KINDS * CLD_EL.length)} ); }
 /* 1 inside a view's frame, 0 past its edge (whose last row would otherwise run on and on) */
 float framed( vec2 g ) { vec2 e = abs( g ) / vec2( ${f(CLD_VW)}, ${f(CLD_VH)} ); return smoothstep( 0.488, 0.470, max( e.x, e.y ) ); }
@@ -165,12 +164,7 @@ void main() {
   vec2 t = sum.rg / sum.a; fine *= near / all; sum.a /= mix( all, asked, 0.6 );
   // its rim: thin cloud goes first where no billow stands
   float al = smoothstep( 0.10, 0.70, sum.a + 1.3 * fine.z * ( 1.0 - sum.a ) );
-  float relief = 1.0 + 1.1 * dot( fine.xy, vS.xy ) + 0.30 * fine.z;
-  // sun: light that came straight through leaves mostly forward (the bright rim of a cloud
-  // before the sun), light that has bounced about in it leaves every way
-  float c = dot( vF, hzSun ), hg = min( 1.586 / pow( 1.36 - 1.2 * c, 1.5 ), 4.0 ), dir = t.x * t.x * t.x * t.x * t.x;
-  vec3 col = ( uSunT * dir * ( 0.36 + 0.26 * hg ) + mix( uSunT, uAmbT, 0.45 ) * ( t.x * 0.34 ) ) * relief + uAmbT * ( 0.17 + 0.70 * t.y ) * ( 1.0 + 0.35 * fine.z );
-  col = mix( col, 1.0 - 0.30 * exp( ( 0.70 - col ) / 0.30 ), step( 0.70, col ) );
+  vec3 col = cloudCol( t, dot( vF, hzSun ), 1.0 + 1.1 * dot( fine.xy, vS.xy ) + 0.30 * fine.z, fine.z );
   float d = length( vW - cameraPosition );
   col = mix( col, skyAt( vF ), 0.90 * smoothstep( uFogR.x, uFogR.y, d ) );
   // where a hillside stands in it, it thins out instead of ending along a line
@@ -186,7 +180,7 @@ void main() {
 
   let ci = 1e9, cj = 1e9;
   const _f = new THREE.Vector3(), pick = new Int32Array(NAT_CLD), pickD = new Float32Array(NAT_CLD), SKY = skyMat.uniforms;
-  const S = cldSky; S.on = true;
+  const S = cldSky, NI = new Int32Array(CN_MAX), NK = new Float32Array(CN_MAX), NA = new Float32Array(CN_MAX); S.on = true;
   S.x = new Float32Array(MAX); S.y = new Float32Array(MAX); S.z = new Float32Array(MAX); S.w = L.w; S.a = new Float32Array(MAX).fill(0.95);
 
   function step(t) {
@@ -194,30 +188,10 @@ void main() {
     // (a new list for every 165 units flown: both grids reach a cell further than is drawn)
     const i0 = Math.floor((cx - wx) / 165), j0 = Math.floor((cz - wz) / 165);
     if (i0 !== ci || j0 !== cj) { ci = i0; cj = j0; gather(cx - wx, cz - wz); }
-    const n = L.n, D = L.d, O = L.ord;
+    const n = L.n;
     S.n = n;
-    for (let i = 0; i < n; i++) {
-      S.x[i] = L.x[i] + wx; S.z[i] = L.z[i] + wz; S.y[i] = L.y[i] + CLD_MID * L.w[i] * L.tall[i];
-      const dx = S.x[i] - cx, dy = S.y[i] - cy, dz = S.z[i] - cz;
-      D[i] = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    }
-    // far to near: nearly in order already
-    for (let k = 1; k < n; k++) { const v = O[k], d = D[v]; let j = k - 1; while (j >= 0 && D[O[j]] < d) { O[j + 1] = O[j]; j--; } O[j + 1] = v; }
+    for (let i = 0; i < n; i++) { S.x[i] = L.x[i] + wx; S.z[i] = L.z[i] + wz; S.y[i] = L.y[i] + CLD_MID * L.w[i] * L.tall[i]; }
     camera.getWorldDirection(_f);
-    let m = 0;
-    for (let k = 0; k < n; k++) {
-      const i = O[k], w = L.w[i], d = D[i];
-      if (d > L.far[i] || (S.x[i] - cx) * _f.x + (S.y[i] - cy) * _f.y + (S.z[i] - cz) * _f.z < -1.3 * w) continue;
-      // gone by the time the eye is in it: no card's edge ever crosses the lens
-      const show = clamp01((d - 0.50 * w) / (0.75 * w)) * (1 - smoothstep(L.far[i] * 0.80, L.far[i], d));
-      if (show <= 0.003) continue;
-      const o = m * 4;
-      P[o] = S.x[i]; P[o + 1] = L.y[i]; P[o + 2] = S.z[i]; P[o + 3] = w;
-      M[o] = L.kind[i]; M[o + 1] = L.tall[i]; M[o + 2] = show; M[o + 3] = L.seed[i];
-      m++;
-    }
-    geo.instanceCount = m;
-    for (const a of [aP, aM]) { a.clearUpdateRanges(); a.addUpdateRange(0, m * 4); a.needsUpdate = true; }
 
     // ── its light: the sun's colour paled by the haze it shines through, and the sky's
     const day = smoothstep(0.04, 0.22, SUN_DIR.y), e = lerp(0.52, 0.30, day), g = lerp(0.80, 1.0, day), s = SKY.uSun.value;
@@ -244,11 +218,61 @@ void main() {
       SUN_U.uCldD.value[j] = 0.95;
     }
   }
+  /** Cloud i taken for an egg. Sets EGG.sun: how much of it hangs between the eye and the sun, 0..1; and
+   *  EGG.key: of two that run into each other, the one with the lower key is in front (the square of the
+   *  way to it less that of its radius, so also when the eye is in one of them, or in both). */
+  const EGG = { sun: 0, key: 0 };
+  function egg(i) {
+    const [lo, hi] = CLD_BOX[L.kind[i]], w = L.w[i], h = w * L.tall[i];
+    let a = 0, b = 0, c = 0, D2 = 0;
+    for (let j = 0; j < 3; j++) {
+      const k = j === 1 ? h : w, o = j === 0 ? S.x[i] : j === 1 ? L.y[i] : S.z[i], e = j === 0 ? camera.position.x : j === 1 ? camera.position.y : camera.position.z;
+      const r = ((hi[j] - lo[j]) / 2 - 0.14) * k, p = e - o - (hi[j] + lo[j]) / 2 * k, d = (j === 0 ? SUN_DIR.x : j === 1 ? SUN_DIR.y : SUN_DIR.z) / r;
+      D2 += p * p; a += d * d; b += p / r * d; c += p * p / (r * r);
+    }
+    const q = b * b - a * (c - 1);
+    EGG.sun = q > 0 ? smoothstep(0, 0.35 * w, (Math.sqrt(q) - b) / a - Math.max(0, (-Math.sqrt(q) - b) / a)) : 0;
+    EGG.key = D2 - D2 / Math.max(c, 1e-6);
+  }
+  /** Hand them out, once the camera stands where this frame is seen from: far ones to the cards, near ones to cloudNear.js. */
+  function deal() {
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z, n = L.n, D = L.d, O = L.ord, NP = cloudNear.P, NM = cloudNear.M;
+    for (let i = 0; i < n; i++) { const dx = S.x[i] - cx, dy = S.y[i] - cy, dz = S.z[i] - cz; D[i] = Math.sqrt(dx * dx + dy * dy + dz * dz); }
+    // far to near: nearly in order already
+    for (let k = 1; k < n; k++) { const v = O[k], d = D[v]; let j = k - 1; while (j >= 0 && D[O[j]] < d) { O[j + 1] = O[j]; j--; } O[j + 1] = v; }
+    camera.getWorldDirection(_f);
+    const seen = (i) => D[i] <= L.far[i] && (S.x[i] - cx) * _f.x + (S.y[i] - cy) * _f.y + (S.z[i] - cz) * _f.z >= -1.3 * L.w[i];
+    let m = 0, q = 0, room = n;                  // (the near list has room for the nearest; any more stay cards)
+    for (let c = 0; room > 0 && c < CN_MAX; room--) if (seen(O[room - 1])) c++;
+    S.veil = 0;
+    for (let k = 0; k < n; k++) {
+      const i = O[k], w = L.w[i], d = D[i];
+      if (!seen(i)) continue;
+      // (on the way in, the real one is all there before the card begins to go, or the sky shone through both)
+      const card = (k < room ? 1 : smoothstep(CN_IN, CN_MID, d)) * (1 - smoothstep(L.far[i] * 0.80, L.far[i], d)), near = k < room ? 0 : 1 - smoothstep(CN_MID, CN_OUT, d);
+      if (card > 0.003) {
+        const o = m++ * 4;
+        P[o] = S.x[i]; P[o + 1] = L.y[i]; P[o + 2] = S.z[i]; P[o + 3] = w;
+        M[o] = L.kind[i]; M[o + 1] = L.tall[i]; M[o + 2] = card; M[o + 3] = L.seed[i];
+      }
+      if (near > 0.003) {
+        egg(i); S.veil = Math.max(S.veil, near * EGG.sun);
+        let j = q++;
+        while (j > 0 && NK[j - 1] < EGG.key) { NK[j] = NK[j - 1]; NI[j] = NI[j - 1]; NA[j] = NA[j - 1]; j--; }
+        NK[j] = EGG.key; NI[j] = i; NA[j] = near;
+      }
+    }
+    for (let k = 0; k < q; k++) {
+      const i = NI[k], o = k * 4;
+      NP[o] = S.x[i]; NP[o + 1] = L.y[i]; NP[o + 2] = S.z[i]; NP[o + 3] = L.w[i];
+      NM[o] = L.kind[i]; NM[o + 1] = L.tall[i]; NM[o + 2] = NA[k]; NM[o + 3] = L.seed[i];
+    }
+    geo.instanceCount = m;
+    for (const a of [aP, aM]) { a.clearUpdateRanges(); a.addUpdateRange(0, m * 4); a.needsUpdate = true; }
+    cloudNear.draw(q);
+  }
   step(0);
   registerSystem('clouds', 30.5, (dt, t) => step(t), { always: true });
+  registerSystem('cloudDeal', 91.1, deal, { always: true });
   if (G.dev) window.__CLOUDS = { L, S, U, mesh };
 }, 0x434C4432);
-
-export {
-  CLOUD_LIGHT,
-};

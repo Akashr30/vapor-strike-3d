@@ -9,7 +9,7 @@ import { NATURE, natQuiet, natRng } from '../world/nature.js';
 import { seaHeight, seaShore } from '../world/ocean.js';
 import { islRenderedY, islands } from '../world/world.js';
 import { terRenderedY } from '../world/terrain.js';
-import { CLOUD_LIGHT } from '../world/clouds.js';
+import { CLOUD_LIGHT } from '../world/cloudArt.js';
 import { _geoCache } from '../entities/su57/factory.js';
 import { su57Materials } from '../entities/su57/materials.js';
 import { BOSS_K, BOSS_TURRETS, bossChunks, bossMats } from '../enemies/boss.js';

@@ -73,9 +73,12 @@ src/world/waves.js        nature: the sea: five layers of those sheets on the ga
                           sun, the land and the ship mirrored in it, foam, surf, the ship's wash and wake.
                           ocean.js keeps the classic sea, seaHeight() and what both share (seaShore)
 src/world/cloudArt.js     nature: five clouds grown from balls at boot, lit, and photographed from 10 sides x 4
-                          heights into one sheet (sunlight, skylight, depth, thickness)
+                          heights into one sheet (sunlight, skylight, depth, thickness); the lit blocks are kept
+src/world/cloudNear.js    nature: the clouds you can fly into: a near one is no card but its lit block, and every ray
+                          of the eye marches through it, at half the screen's fineness
 src/world/clouds.js       nature: which clouds stand where (they belong to places, hashed), one card each that
-                          blends the four nearest photographs, and the shadows they lay on land and sea
+                          blends the four nearest photographs (the near ones go to cloudNear.js), and the
+                          shadows they lay on land and sea
 src/world/rivers.js       nature: rivers along the whole gorge network to the sea, on the terrain's
                           own lattice (rvMesh = the per-vertex lattice record trees.js reads; the
                           GPU draws compacted copies of the wet cells, two sheets in turn, rebuilt
@@ -106,7 +109,7 @@ src/enemies/ src/combat/  enemies, waves, boss · lock-on, missiles, guns, flare
 src/fx/ src/audio/ src/ui/ src/game/ src/net/   effects · sound · HUD, radar · flow · telemetry
 src/fx/soot.js            nature: fire, smoke, white water, dirt and scraps: one kind of puff that lives through all of it
                           (flame, soot, worn away), lit like the clouds, sorted far to near, two draws (behind
-                          the clouds, before them). The table SOOT holds every kind
+                          the clouds, before them), and hidden by a near cloud pixel by pixel. The table SOOT holds every kind
 src/fx/crash.js           nature: what being hit does to a jet: smoke when hurt; a fireball and a burning, tumbling
                           wreck when killed (the bandit's own airframe cut into four pieces at boot); a splash
                           or a fire where it falls. The bomber's parts and rivals in multiplayer too
@@ -196,6 +199,14 @@ build.mjs                 the bundler step
     `Math.random` draws and state must stay the same): `cldMat.visible = false`, `cvMats.*.visible
     = false`. `cldDraw()` still moves and recycles the classic clouds; what is drawn (and what
     the sun's flare asks for) is `cldSky`, filled by clouds.js.
+  - **A near cloud is the block its card has photographs of** (cloudNear.js), so the change-over (`CN_IN` … `CN_OUT`,
+    740 to 880 units) does not show. Change density, small billows or colouring (`CLOUD_COL`) in both, or it will.
+    - Nothing in it may turn with the camera: a card that turned to the eye is what made clouds swim about you
+      as you flew in. Everything is pinned to the cloud (`oPlace`).
+    - Where two clouds overlap, their light may mix, their places never (`own`): it shows as thin lines.
+    - Of two that run into each other the order is `egg()`'s key, not the distance to their middles.
+    - What else is in the sky has to ask it: smoke (`uMist`), the sun's flare (`cldSky.veil`).
+    - clouds.js hands the near ones out after every camera system (`cloudDeal`, 91.1): a frame-old camera shakes them.
   - **Anything that fades with distance needs `HAZE_U`** among its uniforms: three's fog is replaced by
     `skyAt()`. A material with its own `onBeforeCompile` or a ShaderMaterial must add it itself, or
     it fades to black. `skyAt()` is already a colour on screen: mix it in after the tone map.
@@ -220,11 +231,13 @@ build.mjs                 the bundler step
     Give a scene that only bakes `matrixWorldAutoUpdate = false` when it sets matrices by hand.
   - **What a frame costs:** the land's shader is the biggest part, then the near trees. Near trees are
     drawn before the ground (renderOrder -0.5), so what they hide is never painted; clouds shade the
-    land per vertex; snow and rock bedding are worked out only where they can show. Compare two
+    land per vertex; snow and rock bedding are worked out only where they can show. A cloud round the
+    eye costs about 2 ms (M1 Pro): the march strides through clear air (`vol().w`). Compare two
     builds side by side, a few frames each in turn: one after the other, a busy machine decides.
   - **A first visit compiles every shader**, and that is most of its loading time. Do not call one
     long GLSL function several times in a shader (the land sheets did, five times: 1.5 s; now it is
-    a height map, then a second small pass). Measure with a constant changed in each shader:
+    a height map, then a second small pass). Hand the programs of a bake to the driver together
+    (`natCompile()`), before the first is used: it builds them side by side. Measure with a constant changed in each shader:
     drivers cache compiled programs, so a second run on the same machine tells nothing.
   - **Uploads:** send only what changed (update ranges), and keep a frame's uploads small —
     on the Metal GPU a few hundred KB in one frame stalls it for tens of ms. A new material
@@ -269,7 +282,7 @@ Terrain/nature scenes: `&ter=canyon|ridge|coast` (put the jet there), `&isl=700`
 ahead), `&nature=0` (classic look). With `?dev=1`, `window.__TREES`, `__RV` (rivers) and
 `__BIRDS` (the gulls: `at(i, t)` = the shader's path, `seek(t)` stages a moment, `keep()` the land mask), `__LAND` (the land shader's sun / snow uniforms; `shore(n)` = island n's
 per-spoke beach / rock-coast weights), `__SHORE` (`at(x, z)` = the sea's height map read back: height, land 0..1, height between -14 and 8),
-`__TREEART` (the tree textures and models), `__SHADE` (the shadow boxes), `__SEA`, `__CLOUDS` and
+`__TREEART` (the tree textures and models), `__SHADE` (the shadow boxes), `__SEA`, `__CLOUDS`, `__CLOUDNEAR` and
 `__SHIP` (their uniforms and meshes), `__SMOKE` (`n()` = puffs alive) and `__CRASH` (`wreck()`, `launch`, `impact`, `burst`) expose the nature
 state (`__WARM`: the warm-up stand-ins; `__DEV.terStage`: re-snaps that found the staged
 terrain twin ready / partly sent / missed), and `__DEV` carries `terRenderedY`, `islRenderedY`,

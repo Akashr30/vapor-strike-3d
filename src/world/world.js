@@ -18,6 +18,7 @@ provide({
   get cldX() { return cldSky.on ? cldSky.x : cldX; },
   get cldY() { return cldSky.on ? cldSky.y : cldY; },
   get cldZ() { return cldSky.on ? cldSky.z : cldZ; },
+  get cldVeil() { return cldSky.veil; },
   get hemiLight() { return hemiLight; },
 });
 
@@ -922,7 +923,8 @@ function cldRecycle(i, fa, spread) {
 }
 
 // NATURE: filled in by clouds.js, which then draws the sky's clouds itself
-const cldSky = { on: false, n: 0, x: null, y: null, z: null, w: null, a: null };
+// (veil: how much of a cloud the eye is in, or close to, hangs before the sun: 0..1)
+const cldSky = { on: false, n: 0, x: null, y: null, z: null, w: null, a: null, veil: 0 };
 
 /** Rebuild every cloud quad as a Y-axis billboard, written far→near. */
 function cldDraw(dt) {
