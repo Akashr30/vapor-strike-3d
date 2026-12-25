@@ -161,6 +161,7 @@ function makeEnemyEntity() {
       if (i >= 0) G.enemies.splice(i, 1);   // out of G.enemies; killTarget did G.targets
       this.wreckT = 0; this.spin = rand(-2.6, 2.6); this.vy = rand(-8, 2);
       wrecks.push(this);                    // keep flying it a beat — the kill needs weight
+      if (late.crashJet) late.crashJet(this);   // NATURE: …unseen: fx/crash.js draws its own
     },
   };
 }
@@ -168,6 +169,7 @@ function makeEnemyEntity() {
 function releaseEnemy(e) {
   scene.remove(e.root);
   e.model.rotation.set(0, 0, 0); e.model.position.set(0, 0, 0);
+  e.root.visible = true;                    // (crash.js hid it)
   _ePool.push(e);
 }
 

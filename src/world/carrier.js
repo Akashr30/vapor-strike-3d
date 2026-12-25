@@ -6,7 +6,7 @@ import { G, QS, SYSTEMS, registerSystem } from '../core/boot.js';
 import { clamp01, lerp, smoothstep } from '../core/math.js';
 import { bossIndex, bossUV } from '../core/geometry.js';
 import { camera, scene } from '../render/renderer.js';
-import { seaHeight } from './ocean.js';
+import { seaHeight, seaShore } from './ocean.js';
 import { _h } from '../entities/su57/shared.js';
 import { plateGeom } from '../entities/su57/geometry.js';
 import { su57Materials } from '../entities/su57/materials.js';
@@ -510,6 +510,7 @@ function cvBuild() {
     cvWakeGeo.setIndex(idx);
     cvWakeGeo.computeVertexNormals();
     cvWakeGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 150), 400);
+    if (seaShore) seaShore.ride(cvMats.foam, 0.35, false);
     cvWake = new THREE.Mesh(cvWakeGeo, cvMats.foam);
     cvWake.frustumCulled = false;
     carrier.add(cvWake);
@@ -947,12 +948,15 @@ export {
   CV_CAT_X,
   CV_CAT_Z0,
   CV_CAT_Z1,
+  CV_DECK_PLAN,
   CV_DECK_Y,
   CV_FLY_ALT,
   CV_FLY_PTS,
   CV_FLY_R,
+  CV_HULL_PLAN,
   CV_ISL_TOP,
   CV_LAUNCH_ON,
+  CV_PARKED,
   CV_RECY,
   CV_T1,
   CV_T2,
@@ -975,6 +979,7 @@ export {
   cvPlace,
   cvPlaceAhead,
   cvPlaceUnder,
+  cvRadar,
   cvRelease,
   cvResetRun,
   cvSetOnDeck,

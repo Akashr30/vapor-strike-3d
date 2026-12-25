@@ -5,7 +5,8 @@ import { late } from '../core/late.js';
 import { G, registerSystem } from '../core/boot.js';
 import { scene } from '../render/renderer.js';
 import { SUN_DIR } from '../render/sky.js';
-import { seaHeight } from './ocean.js';
+import { NATURE } from './nature.js';
+import { seaHeight, seaShore } from './ocean.js';
 // this module's OWN scratch — never shared, so no other module can clobber it mid-use
 const _v6 = new THREE.Vector3();
 
@@ -45,7 +46,10 @@ function makeBlobTexture() {
 const shMat = new THREE.MeshBasicMaterial({
   map: makeBlobTexture(), transparent: true, opacity: 0, depthWrite: false,
 });
-const shMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shMat);
+// NATURE: draped over the land and the water as they are drawn (one flat quad cut through
+// every slope), so it needs a few more corners
+if (seaShore) seaShore.ride(shMat, 0.6, true);
+const shMesh = new THREE.Mesh(NATURE ? new THREE.PlaneGeometry(1, 1, 8, 8) : new THREE.PlaneGeometry(1, 1), shMat);
 shMesh.geometry.rotateX(-Math.PI / 2);   // baked flat, so no per-frame euler work
 shMesh.renderOrder = -1;                 // beneath every additive effect
 shMesh.visible = false;

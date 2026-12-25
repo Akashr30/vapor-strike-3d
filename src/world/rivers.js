@@ -6,8 +6,9 @@ import { smoothstep } from '../core/math.js';
 import { camera, renderer, scene } from '../render/renderer.js';
 import { SUN_DIR, skyMat, sunLight } from '../render/sky.js';
 import { NATURE, natNoise, natQuiet, natRng } from './nature.js';
-import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, seaShore } from './ocean.js';
-import { ISL_N, islMat, islandHeightAt, islands } from './world.js';
+import { HAZE_U } from './haze.js';
+import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT } from './ocean.js';
+import { islMat } from './world.js';
 import { TER_C, TER_CC, TER_CFLOOR, TER_CW1, TER_HOLE0, TER_HOLE1, TER_K, TER_NI, TER_NO, TER_R, _terOX, _terOZ, terGorge, terGorgeNoise, terPosA, terSplitBC, terrainElev } from './terrain.js';
 
 // ══════════════════════════════════════════════════════════════
@@ -69,7 +70,6 @@ import { TER_C, TER_CC, TER_CFLOOR, TER_CW1, TER_HOLE0, TER_HOLE1, TER_K, TER_NI
 //
 // Visual only: nothing here is solid, nothing feeds groundHeightAt, and with
 // ?nature=0 not a single object is created. Never Math.random() (see nature.js).
-// The same goes for the SHORE section at the end, which fills ocean.js's land mask.
 // ══════════════════════════════════════════════════════════════
 // THE CHANNEL. A single flat sheet over the whole floor flooded it wall to wall and
 // read as a lake. Instead the water line is high along the gorge's centre line and
@@ -142,9 +142,6 @@ const rvCanyonN = terGorgeNoise;
 // The compacted copies of its wet cells (two sheets, drawn in turn) are what the GPU
 // draws; rvDraw is the one on screen.
 let rvMesh = null, rvDraw = null, rvMat = null;
-// the SHORE section's per-frame step (end of file); the rivers system runs it, so the
-// nature layer keeps its one slot (35) in main.js's order table
-let shoreStep = null;
 
 if (NATURE) {
   // THREE stamps every texture, geometry, material and mesh it creates with a uuid
@@ -285,7 +282,7 @@ if (NATURE) {
     });
     rvMat.customProgramCacheKey = () => 'vs-rivers-2';
     rvMat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, rvU);
+      Object.assign(sh.uniforms, HAZE_U, rvU);
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
 attribute vec4 rvData;
@@ -361,8 +358,16 @@ vec3 rvSky( vec3 d ) {
   float rvFoam = 1.0 - smoothstep( 0.0, 0.45, rvD + ( rvT.b + rvT2.b - 1.0 ) * 0.6 );
   rvFoam *= step( 0.0, rvD ) * smoothstep( 0.3, 0.75, texture2D( rvRip, vRvP.xz / 170.0 + 0.37 ).b ) * 0.35;
   // RAPIDS: water running much faster than the river (see RV_RAPID_K) breaks white
-  float rvRap = smoothstep( 20.0, 30.0, length( vRvF ) );
-  rvFoam = max( rvFoam, rvRap * smoothstep( 0.35, 0.75, rvT.b * 0.6 + rvT2.b * 0.6 ) );
+  // in streaks along the flow, ragged at both ends and thinning out toward the banks
+  float rvSp = length( vRvF );
+  if ( rvSp > 14.0 ) {
+    vec2 rvAl = vRvF / rvSp, rvQ = vec2( dot( vRvP.xz, rvAl ), dot( vRvP.xz, vec2( -rvAl.y, rvAl.x ) ) );
+    float rvS1 = texture2D( rvRip, vec2( rvQ.x / 74.0 - rvTime * 0.31, rvQ.y / 15.0 ) ).b;
+    float rvS2 = texture2D( rvRip, vec2( rvQ.x / 31.0 - rvTime * 0.62, rvQ.y / 6.5 + 0.4 ) ).b;
+    float rvPa = texture2D( rvRip, vRvP.xz / 120.0 + 0.61 ).b;
+    float rvRap = smoothstep( 20.0, 46.0, rvSp + ( rvPa - 0.5 ) * 34.0 ) * 0.8 * smoothstep( 0.1, 1.1, rvD );
+    rvFoam = max( rvFoam, rvRap * smoothstep( 0.46, 0.80, 0.55 * rvS1 + 0.45 * rvS2 + 0.10 * rvPa ) );
+  }
   diffuseColor.rgb = vec3( 1.0 );   // unit albedo: what the lights compute is the light on the water`)
         .replace('#include <normal_fragment_maps>', `
   normal = normalize( ( viewMatrix * vec4( rvN, 0.0 ) ).xyz );`)
@@ -588,7 +593,7 @@ vec3 rvSky( vec3 d ) {
         const lx = (H[q + 1] - H[q - 1]) * inv, lz = (H[q + N1] - H[q - N1]) * inv;
         const fl = Math.sqrt(fx * fx + fz * fz) || 1;
         const fall = Math.abs(lx * fx + lz * fz) / fl;
-        const k = 1 + RV_RAPID_K * Math.min(1, fall / RV_RAPID_S);
+        const k = 1 + RV_RAPID_K * Math.min(1, fall / RV_RAPID_S) * smoothstep(RV_CALM, RV_CALM + 9, wE[q]);
         fx *= k; fz *= k;
       }
       const B = dVB, o = v * RV_STRIDE;
@@ -738,92 +743,10 @@ vec3 rvSky( vec3 d ) {
         if (b >= 0) b = rvFill(RC, rvOX, rvOZ, b);
         if (b >= 0) { rvPend = false; rvDue = true; }
       }
-      if (shoreStep) shoreStep();
     }, { always: true });
   }, 0x52495652);
 }
 
-
-// ══════════════════════════════════════════════════════════════
-// SECTION: SHORE — the land mask behind ocean.js's surf and shallows  (NATURE only)
-//
-// ocean.js owns the texture and the shader (see seaShore there); this fills it,
-// because the mask samples the mainland and the islands and both load after the sea.
-// One byte per SHORE_S-unit world cell, 255 = land (mainland terrainElev > 0, or an
-// island's islandHeightAt > 0 — exactly where each one rises out of the sea), in a
-// toroidal window of N² cells round a snapped origin. Cells are keyed by their world
-// index, so a move refills only the strip that came into range; an island that is
-// recycled (or reseeded for a match) clears the cells under its old and new footprint.
-// The texture is uploaded once a refill is complete, never mid-way. Pure reads of the
-// height fields, no THREE objects (the texture was built at boot inside natQuiet).
-// ══════════════════════════════════════════════════════════════
-if (NATURE && seaShore) {
-  const { N, S, data, tex } = seaShore, M = N - 1, H = N >> 1;
-  const SH_SNAP = 8;                   // origin snap, cells: a 96-unit step refills a 8×256 strip
-  const SH_BUDGET = 3000;              // cell samples per frame (~0.5 ms): a straight snap lands in one
-  const kX = new Int32Array(N * N).fill(0x7fffffff), kZ = new Int32Array(N * N);
-  const isl0 = new Float64Array(ISL_N * 6).fill(NaN);
-  let shOX = 0, shOZ = 0, shPend = false, shDirty = false;
-  const shOrigin = (p) => [Math.round(p.x / S / SH_SNAP) * SH_SNAP, Math.round(p.z / S / SH_SNAP) * SH_SNAP];
-  function shFill(budget) {
-    for (let iz = shOZ - H; iz < shOZ + H; iz++) for (let ix = shOX - H; ix < shOX + H; ix++) {
-      const s = (iz & M) * N + (ix & M);
-      if (kX[s] === ix && kZ[s] === iz) continue;
-      if (budget-- <= 0) return false;
-      const x = ix * S, z = iz * S;
-      data[s] = terrainElev(x, z) > 0 || islandHeightAt(x, z) > 0 ? 255 : 0;
-      kX[s] = ix; kZ[s] = iz; shDirty = true;
-    }
-    return true;
-  }
-  /** Forget every cached cell within r of (x, z), so the next fill resamples it. */
-  function shForget(x, z, r) {
-    const i0 = Math.floor((x - r) / S), i1 = Math.ceil((x + r) / S);
-    const j0 = Math.floor((z - r) / S), j1 = Math.ceil((z + r) / S);
-    for (let iz = j0; iz <= j1; iz++) for (let ix = i0; ix <= i1; ix++) {
-      const s = (iz & M) * N + (ix & M);
-      if (kX[s] === ix && kZ[s] === iz) kX[s] = 0x7fffffff;
-    }
-  }
-  /** Islands that moved since the last look: clear their old and new footprints. */
-  function shIslands() {
-    let moved = false;
-    for (let n = 0; n < ISL_N; n++) {
-      const o = islands[n], b = n * 6, live = o.live ? 1 : 0;
-      if (isl0[b] === live && isl0[b + 1] === o.x && isl0[b + 2] === o.z && isl0[b + 3] === o.R
-        && isl0[b + 4] === o.rot && isl0[b + 5] === o.sx) continue;
-      // islandHeightAt's own reject radius is 2R, whatever the shape
-      if (isl0[b] === 1) shForget(isl0[b + 1], isl0[b + 2], isl0[b + 3] * 2 + S);
-      if (live) shForget(o.x, o.z, o.R * 2 + S);
-      isl0[b] = live; isl0[b + 1] = o.x; isl0[b + 2] = o.z; isl0[b + 3] = o.R;
-      isl0[b + 4] = o.rot; isl0[b + 5] = o.sx;
-      moved = true;
-    }
-    return moved;
-  }
-  {
-    [shOX, shOZ] = shOrigin(G.player.root.position);
-    shIslands();
-    shFill(Infinity);
-    tex.needsUpdate = true; shDirty = false;
-  }
-  if (G.dev) window.__SHORE = { data, kX, kZ, origin: () => [shOX, shOZ], fill: shFill };
-
-  // run at the end of the rivers system (order 35), after the terrain and the islands moved
-  shoreStep = () => {
-    const [ox, oz] = shOrigin(G.player.root.position);
-    if (ox !== shOX || oz !== shOZ) {
-      // a jump (teleport, restart, match spawn) refills the whole window at once rather
-      // than show the old coast in the wrong place for a dozen frames
-      const far = Math.abs(ox - shOX) >= H || Math.abs(oz - shOZ) >= H;
-      shOX = ox; shOZ = oz; shPend = true;
-      if (far) { shIslands(); shFill(Infinity); shPend = false; }
-    }
-    if (shIslands()) shPend = true;
-    if (shPend && shFill(SH_BUDGET)) shPend = false;
-    if (!shPend && shDirty) { tex.needsUpdate = true; shDirty = false; }
-  };
-}
 
 export {
   RV_LEVEL,

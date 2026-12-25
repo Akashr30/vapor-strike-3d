@@ -10,8 +10,9 @@ import { seaHeight } from './ocean.js';
 import { INPUT } from '../player/input.js';
 import { TURN_RATE } from '../player/flight.js';
 import { _ckOn } from '../camera/camera.js';
-import { NATURE, natQuiet } from './nature.js';
-import { CLD_N, C_ISL_GRASS, C_NAT_SUNROCK, C_ISL_ROCK, C_ISL_SAND, C_ISL_SCREE, C_ISL_VEG, ISL_N, ISL_SPAWN0, ISL_SPAWN1, NAT_G, cldDraw, cldRecycle, islCull, islMat, islRecycle, islandHeightAt, natGround } from './world.js';
+import { NATURE, natNoise, natQuiet } from './nature.js';
+import { NAT_G, SUN_HX, SUN_HZ, natGround, natRot } from './land.js';
+import { CLD_N, C_ISL_GRASS, C_NAT_SUNROCK, C_ISL_ROCK, C_ISL_SAND, C_ISL_SCREE, C_ISL_VEG, ISL_N, ISL_SPAWN0, ISL_SPAWN1, cldDraw, cldRecycle, islCull, islMat, islPaintStep, islRecycle, islandHeightAt } from './world.js';
 // names an earlier module needs at run time (see core/late.js)
 provide({
   get _terLive() { return _terLive; },
@@ -131,6 +132,35 @@ function terrainElev(x, z) {
   return e;
 }
 
+// NATURE: THE FORESHORE. In the field the mainland simply ends, 4 units up, and the bed
+// drops 34 units in the next few dozen: a wall, and the land stood on the sea like a slab
+// of card. The field cannot change (it is solid), so only what is DRAWN past its edge
+// does: the ground carries on from that same +4, down over a beach, through the
+// waterline and out along a shelf that fades from turquoise to deep water. It is a skin
+// that only ever falls, and nothing but the mesh and the sea's shading reads it.
+//   x: how far past the shoreline (in the field's own "inland" units, ~600 world units
+//      to 1), y: the ground's height there
+const TER_BEACH = [[0, 4], [0.016, 2.5], [0.034, 0.9], [0.058, -0.9], [0.10, -3.2], [0.19, -7.5], [0.34, -14], [0.60, -TER_DEEP]];
+/** How rocky the coast is at a world point: 0 a beach, 1 a broken ledge into deep water. */
+function terCrag(x, z) { return smoothstep(0.54, 0.66, natRot(x, z, 520, 0.545, 0.838, 131)); }
+/** terrainElev(), with the drawn foreshore in place of the wall. */
+function terDrawnElev(x, z) {
+  const e = terrainElev(x, z);
+  if (e > 0) return e;
+  const X = x + TER_OX, Z = z + TER_OZ;
+  const m = 0.70 * terNoise(X * TER_MS, Z * TER_MS)
+          + 0.30 * terNoise(X * TER_MS * 2.35 + 11.7, Z * TER_MS * 2.35 + 5.3);
+  if (m > TER_COAST) return e;                   // a pool behind the shore: its own bed
+  const cr = terCrag(x, z);
+  let d = (TER_COAST - m) * TER_SH_K * (1 + 2.2 * cr) * (0.72 + 0.56 * natNoise(x / 87, z / 87, 137)), k = 1;
+  while (k < TER_BEACH.length - 1 && TER_BEACH[k][0] < d) k++;
+  const a = TER_BEACH[k - 1], b = TER_BEACH[k];
+  let y = lerp(a[1], b[1], Math.min(1, (d - a[0]) / (b[0] - a[0])));
+  // low bars and hollows on a beach, blocks and gaps on a ledge; none of it at the edge
+  y += Math.min(1, d * 40) * ((0.9 + 2.6 * cr) * (natRot(x, z, 31, 0.8, 0.6, 139) - 0.5) * 2);
+  return y < 4 ? y : 4;
+}
+
 /** Height above sea level, 0 over open water. */
 function terrainHeightAt(x, z) { const e = terrainElev(x, z); return e > 0 ? e : 0; }
 
@@ -198,7 +228,10 @@ const terGeo = new THREE.BufferGeometry();
   //  drawn, see TERRAIN STAGING below; classic draws straight from terPosA/terColA)
   terGeo.setAttribute('position', new THREE.BufferAttribute(NATURE ? terPosA.slice() : terPosA, 3));
   terGeo.setAttribute('color', new THREE.BufferAttribute(NATURE ? new Float32Array(terColA.length) : terColA, 3));
-  if (NATURE) terGeo.setAttribute('aNat', new THREE.BufferAttribute(new Float32Array((TER_VI + TER_VO) * 4), 4));  // strata, snow, slope x/z
+  if (NATURE) {
+    terGeo.setAttribute('aNat', new THREE.BufferAttribute(new Float32Array((TER_VI + TER_VO) * 4), 4));  // bedding, snow, slope x/z
+    terGeo.setAttribute('aMat', new THREE.BufferAttribute(new Uint8Array((TER_VI + TER_VO) * 4), 4, true));   // rock, forest, rock tone, horizon
+  }
   terGeo.setIndex(idx);
   terGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), TER_R * 1.5);
 }
@@ -212,8 +245,8 @@ scene.add(terMesh);
 
 // ─────────────────────── TERRAIN STAGING (NATURE only) ───────────────────────
 // A re-snap rewrites every vertex of the drawn rings (the mesh is row-major in LOCAL
-// coordinates, so a one-cell move shifts all of it): ~700 KB of position, colour,
-// aNat and index in one frame, and on the Mac's Metal GPU a burst that size in one
+// coordinates, so a one-cell move shifts all of it): ~750 KB of position, colour,
+// aNat, aMat and index in one frame, and on the Mac's Metal GPU a burst that size in one
 // frame stalls the frame for tens of ms while the GPU process catches up.
 // So NATURE keeps TWO GPU copies of the rings. One is drawn (terMesh); the other sits
 // in terStage, an undrawn twin (draw range 0 — three still uploads its buffers when it
@@ -227,13 +260,13 @@ scene.add(terMesh);
 // mesh as DRAWN, which is what terRenderedY / terSplitBC / the rivers read.
 let terCur = null, terStg = null, terStage = null;
 const terSetOf = (geo) => ({ geo, pos: geo.attributes.position.array, col: geo.attributes.color.array,
-  nat: geo.attributes.aNat.array, idx: geo.index.array, ox: 1e9, oz: 1e9, up: 0, fillF: -1e9 });
+  nat: geo.attributes.aNat.array, mat: geo.attributes.aMat.array, idx: geo.index.array, ox: 1e9, oz: 1e9, up: 0, fillF: -1e9 });
 if (NATURE) {
   natQuiet(() => {
     const g2 = new THREE.BufferGeometry();
-    for (const k of ['position', 'color', 'aNat']) {
+    for (const k of ['position', 'color', 'aNat', 'aMat']) {
       const a = terGeo.attributes[k];
-      g2.setAttribute(k, new THREE.BufferAttribute(a.array.slice(), a.itemSize));
+      g2.setAttribute(k, new THREE.BufferAttribute(a.array.slice(), a.itemSize, a.normalized));
     }
     g2.setIndex(new THREE.BufferAttribute(terGeo.index.array.slice(), 1));
     g2.boundingSphere = new THREE.Sphere(new THREE.Vector3(), TER_R * 1.5);
@@ -248,7 +281,7 @@ if (NATURE) {
   // any update ranges queued before it in place — drop them, or the next piece sent
   // would carry the whole boot build along with it
   terStage.onAfterRender = () => {
-    for (const S of [terCur, terStg]) for (let k = 0; k < 4; k++) terBuf(S, k).clearUpdateRanges();
+    for (const S of [terCur, terStg]) for (let k = 0; k < 5; k++) terBuf(S, k).clearUpdateRanges();
     delete terStage.onAfterRender;
   };
 }
@@ -395,7 +428,7 @@ const TC_NONE = -2147483648;
 const TER_NI1 = TER_NI + 1, TER_NO1 = TER_NO + 1;
 function tcMake(n) {
   return NATURE ? { gx: new Int32Array(n).fill(TC_NONE), gz: new Int32Array(n).fill(TC_NONE),
-    e: new Float32Array(n), c: new Float32Array(n * 7), ok: new Uint8Array(n),
+    e: new Float32Array(n), c: new Float32Array(n * 7), m: new Uint8Array(n * 4), ok: new Uint8Array(n),
     slot: new Int32Array(n) } : null;
 }
 const tcF = tcMake(TER_VI), tcO = tcMake(TER_VO);
@@ -411,7 +444,7 @@ function tcFill(tc, n1, cell, gx0, gz0, hA) {
       const gx = gx0 + i, s = sj + ((gx % n1) + n1) % n1;
       if (tc.gx[s] !== gx || tc.gz[s] !== gz) {
         tc.gx[s] = gx; tc.gz[s] = gz; tc.ok[s] = 0;
-        tc.e[s] = terrainElev(gx * cell, gz * cell);
+        tc.e[s] = terDrawnElev(gx * cell, gz * cell);
       }
       const q = j * n1 + i;
       hA[q] = tc.e[s]; tc.slot[q] = s;
@@ -420,41 +453,69 @@ function tcFill(tc, n1, cell, gx0, gz0, hA) {
 }
 
 /**
- * Colour one ring from its cache, painting misses; writes the colour / aNat arrays
- * col / nat (one GPU copy's, see TERRAIN STAGING) from vertex v0. The slope is a
+ * The tangent of the angle the land rises to in front of the sun, seen from (x, y, z).
+ * The shader compares it with the sun's height, so mountains throw shade that lengthens
+ * through the day (the sun's bearing never changes).
+ */
+const TER_HZ = [24, 58, 108, 180, 290, 450];
+function terHorizon(x, y, z) {
+  let t = 0;
+  for (let k = 0; k < 6; k++) {
+    const h = terrainElev(x + SUN_HX * TER_HZ[k], z + SUN_HZ * TER_HZ[k]);
+    if (h > 0 && h - y > t * TER_HZ[k]) t = (h - y) / TER_HZ[k];
+  }
+  return t;
+}
+
+/**
+ * Colour one ring from its cache, painting misses; writes the colour / aNat / aMat arrays
+ * of GPU copy S (see TERRAIN STAGING) from vertex v0. The slope is a
  * central difference `w` cells each way: the fine ring uses w = 2,
  * i.e. the same 68-unit baseline the classic 34-unit grid measured. A one-cell slope
  * at 17 units picks up every bump of the 52-unit facet octave, and the colour then
  * flips rock/forest/meadow vertex by vertex — the land photographed as a pixel mosaic.
  */
-function tcPaint(tc, n1, cell, gx0, gz0, hA, v0, kSlope, w, col, nat) {
-  const n = n1 - 1;
+function tcPaint(tc, n1, cell, gx0, gz0, hA, v0, kSlope, w, S) {
+  const n = n1 - 1, col = S.col, nat = S.nat, mat = S.mat;
   for (let j = 0; j < n1; j++) for (let i = 0; i < n1; i++) {
-    const q = j * n1 + i, s = tc.slot[q], c7 = s * 7;
+    const q = j * n1 + i, s = tc.slot[q], c7 = s * 7, m4 = s * 4;
     if (!tc.ok[s]) {
       const x = (gx0 + i) * cell, z = (gz0 + j) * cell, e = hA[q], d = w * cell;
       // (taps outside the window are rounded like the cached ones, so the fine ring's
       //  slope is bit-for-bit terSlopeAt() — see FOREST SLOPE below)
-      const hL = i >= w ? hA[q - w] : Math.fround(terrainElev(x - d, z));
-      const hR = i <= n - w ? hA[q + w] : Math.fround(terrainElev(x + d, z));
-      const hD = j >= w ? hA[q - w * n1] : Math.fround(terrainElev(x, z - d));
-      const hU = j <= n - w ? hA[q + w * n1] : Math.fround(terrainElev(x, z + d));
+      const hL = i >= w ? hA[q - w] : Math.fround(terDrawnElev(x - d, z));
+      const hR = i <= n - w ? hA[q + w] : Math.fround(terDrawnElev(x + d, z));
+      const hD = j >= w ? hA[q - w * n1] : Math.fround(terDrawnElev(x, z - d));
+      const hU = j <= n - w ? hA[q + w * n1] : Math.fround(terDrawnElev(x, z + d));
       const dx = (hR - hL) / (2 * d) * kSlope, dz = (hU - hD) / (2 * d) * kSlope;
       const sl = Math.sqrt(dx * dx + dz * dz);
       // the forest rule always gets the SHARED slope: the fine ring already measured
-      // exactly that (w·cell = TER_SLOPE_D, kSlope 1), the coarse ring measures it here
-      const fs = d === TER_SLOPE_D && kSlope === 1 ? sl : terSlopeAt(x, z);
-      natGround(x, z, e, e - 2.5, sl, dx, dz, e > 0 ? terGorge(x, z) : 0, 0, fs);
+      // exactly that (w·cell = TER_SLOPE_D, kSlope 1) unless a tap fell on the drawn
+      // foreshore (never above +4); there, and on the coarse ring, it is measured here
+      const fs = d === TER_SLOPE_D && kSlope === 1 && Math.min(hL, hR, hD, hU) > 4 ? sl : terSlopeAt(x, z);
+      // how deep in the gorge; on its floor, 1 + how near the river's own line
+      let g = e > 4 ? terGorge(x, z) : 0;
+      if (g > 0.98 && sl < 0.5) g = 1 + 0.98 * (1 - smoothstep(0.34, 0.74, Math.abs(terGorgeNoise(x, z) - 0.5) / TER_CW0));
+      // a craggy stretch of coast is bare stone from under the water up to its first ledge;
+      // on top of that the turf takes over, and the stone only breaks through in places
+      let cr = e < 14 ? terCrag(x, z) : 0;
+      natGround(x, z, e, e - 2.5 + 1.8 * cr, sl, dx, dz, g, 0, fs);
+      if (cr > 0) cr *= smoothstep(-26, -10, e) * (1 - smoothstep(9, 14, e))
+        * lerp(1, 0.86 * smoothstep(0.50, 0.70, natRot(x, z, 58, 0.6, 0.8, 149) + 0.22 * sl), smoothstep(1.8, 4.6, e));
+      tc.m[m4] = Math.round(255 * clamp01(Math.max(NAT_G[5], cr)));
+      tc.m[m4 + 1] = Math.round(255 * clamp01(NAT_G[6] * (1 - cr)));
+      tc.m[m4 + 2] = Math.round(255 * clamp01(NAT_G[7]));
+      tc.m[m4 + 3] = Math.round(255 * clamp01(terHorizon(x, e, z)));
       tc.c[c7] = NAT_G[0]; tc.c[c7 + 1] = NAT_G[1]; tc.c[c7 + 2] = NAT_G[2];
       tc.c[c7 + 3] = NAT_G[3]; tc.c[c7 + 4] = NAT_G[4];
-      // the SMOOTH surface's slope for the shader's cliff normal (see world.js
-      // natMaterial): one cell each way, so it follows the facets it smooths
+      // the SMOOTH surface's slope, the shader's normal (land.js landMaterial): one cell
+      // each way, so it follows the facets it smooths
       if (w === 1) { tc.c[c7 + 5] = dx / kSlope; tc.c[c7 + 6] = dz / kSlope; }
       else {
-        const gL = i >= 1 ? hA[q - 1] : Math.fround(terrainElev(x - cell, z));
-        const gR = i <= n - 1 ? hA[q + 1] : Math.fround(terrainElev(x + cell, z));
-        const gD = j >= 1 ? hA[q - n1] : Math.fround(terrainElev(x, z - cell));
-        const gU = j <= n - 1 ? hA[q + n1] : Math.fround(terrainElev(x, z + cell));
+        const gL = i >= 1 ? hA[q - 1] : Math.fround(terDrawnElev(x - cell, z));
+        const gR = i <= n - 1 ? hA[q + 1] : Math.fround(terDrawnElev(x + cell, z));
+        const gD = j >= 1 ? hA[q - n1] : Math.fround(terDrawnElev(x, z - cell));
+        const gU = j <= n - 1 ? hA[q + n1] : Math.fround(terDrawnElev(x, z + cell));
         tc.c[c7 + 5] = (gR - gL) / (2 * cell); tc.c[c7 + 6] = (gU - gD) / (2 * cell);
       }
       tc.ok[s] = 1;
@@ -463,6 +524,7 @@ function tcPaint(tc, n1, cell, gx0, gz0, hA, v0, kSlope, w, col, nat) {
     col[k3] = tc.c[c7]; col[k3 + 1] = tc.c[c7 + 1]; col[k3 + 2] = tc.c[c7 + 2];
     nat[k4] = tc.c[c7 + 3]; nat[k4 + 1] = tc.c[c7 + 4];
     nat[k4 + 2] = tc.c[c7 + 5]; nat[k4 + 3] = tc.c[c7 + 6];
+    mat[k4] = tc.m[m4]; mat[k4 + 1] = tc.m[m4 + 1]; mat[k4 + 2] = tc.m[m4 + 2]; mat[k4 + 3] = tc.m[m4 + 3];
   }
 }
 
@@ -528,7 +590,7 @@ function terFillN(S, ox, oz) {
   const NI1 = TER_NI1, NO1 = TER_NO1, P = S.pos;
   const gx1 = Math.round(ox / TER_CC) - (TER_NO >> 1), gz1 = Math.round(oz / TER_CC) - (TER_NO >> 1);
   tcFill(tcO, NO1, TER_CC, gx1, gz1, terHO);
-  tcPaint(tcO, NO1, TER_CC, gx1, gz1, terHO, TER_VI, TER_SLOPE_O, 1, S.col, S.nat);
+  tcPaint(tcO, NO1, TER_CC, gx1, gz1, terHO, TER_VI, TER_SLOPE_O, 1, S);
   for (let q = 0; q < TER_VO; q++) {
     // same rim fade as the classic ring: on the written y only, never the banding
     const k3 = (TER_VI + q) * 3, e = terHO[q];
@@ -538,7 +600,7 @@ function terFillN(S, ox, oz) {
   }
   const gx0 = Math.round(ox / TER_C) - (TER_NI >> 1), gz0 = Math.round(oz / TER_C) - (TER_NI >> 1);
   tcFill(tcF, NI1, TER_C, gx0, gz0, terHI);
-  tcPaint(tcF, NI1, TER_C, gx0, gz0, terHI, 0, 1, 2, S.col, S.nat);   // colour from the RAW heights…
+  tcPaint(tcF, NI1, TER_C, gx0, gz0, terHI, 0, 1, 2, S);   // colour from the RAW heights…
   // …then the classic stitch (see terBuild): boundary vertices onto the coarse edge
   for (let s = 0; s < NI1; s++) {
     const s0 = Math.floor(s / TER_K) * TER_K, s1 = Math.min(s0 + TER_K, TER_NI), u = (s - s0) / TER_K;
@@ -552,19 +614,19 @@ function terFillN(S, ox, oz) {
   terTriangulate(S);
   S.ox = ox; S.oz = oz; S.up = 0;
 }
-/** GPU copy S's k-th buffer: position, colour, aNat, index. */
+/** GPU copy S's k-th buffer: position, colour, aNat, aMat, index. */
 function terBuf(S, k) {
   const A = S.geo.attributes;
-  return k === 0 ? A.position : k === 1 ? A.color : k === 2 ? A.aNat : S.geo.index;
+  return k === 0 ? A.position : k === 1 ? A.color : k === 2 ? A.aNat : k === 3 ? A.aMat : S.geo.index;
 }
-// The staging sends the four buffers in pieces of at most this many bytes, one piece a
+// The staging sends the five buffers in pieces of at most this many bytes, one piece a
 // frame: about what the ocean already streams every frame, so a staging frame costs no
-// more than an ordinary one. (~700 KB → 9 pieces.)
+// more than an ordinary one. (~750 KB → 10 pieces.)
 const TER_STAGE_PIECE = 96 * 1024;
 const TER_PIECES = [];                   // [buffer, first element, element count]
 function terPieces(S) {
   if (TER_PIECES.length) return TER_PIECES;
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < 5; k++) {
     const a = terBuf(S, k).array, n = a.length, step = Math.floor(TER_STAGE_PIECE / a.BYTES_PER_ELEMENT);
     for (let i = 0; i < n; i += step) TER_PIECES.push([k, i, Math.min(step, n - i)]);
   }
@@ -949,6 +1011,7 @@ _terLive = true;
     // the world was seeded around the spawn; bring it along
     for (let i = 0; i < CLD_N; i++) cldRecycle(i, ba + Math.PI, true);
     for (let n = 0; n < ISL_N; n++) islRecycle(n, ba + Math.PI, ISL_SPAWN0, ISL_SPAWN1, true);
+    if (NATURE) islPaintStep(1e9);
     islCull(); cldDraw(0);
     // seatCamera() already ran at the origin; rdt=10 makes the chase cam's
     // exponential damping an exact snap, so frame 1 is framed correctly
@@ -983,7 +1046,9 @@ export {
   _terOZ,
   groundHeightAt,
   terBuild,
+  terDrawnElev,
   terGorge,
+  terHorizon,
   terMesh,
   terPosA,
   terRenderedY,

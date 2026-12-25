@@ -1,6 +1,7 @@
 // VAPOR STRIKE — src/mp/remote.js
 
 import * as THREE from 'three';
+import { late } from '../core/late.js';
 import { G, nextId, removeTarget } from '../core/boot.js';
 import { clamp, clamp01 } from '../core/math.js';
 import { camera, scene } from '../render/renderer.js';
@@ -176,6 +177,7 @@ class RemotePlayer {
       const d = this.root.position.distanceTo(G.player.root.position);
       FX.shake(clamp01(1 - d / 400) * 0.5);
       if (typeof SFX !== 'undefined' && SFX.play) SFX.play('explosion');
+      if (late.crashJet) late.crashJet(this);          // what falls out of it (fx/crash.js)
     }
     this.root.visible = false;
     this.tag.el.style.display = 'none';

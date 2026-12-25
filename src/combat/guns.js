@@ -345,6 +345,7 @@ function initGuns(t) {
     onImpact: (pr, hit, hitPos) => {
       pr.alive = false;
       gunSparks(hitPos.x, hitPos.y, hitPos.z, false);   // shared scratch: use it now
+      if (hit && late.jetHit) late.jetHit(hit, hitPos);
     },
   });
   if (DEV_GUN) devSeedGuns(t);

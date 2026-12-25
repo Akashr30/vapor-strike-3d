@@ -116,7 +116,7 @@ function forestDensity(x, z, e, slope) {
   const n = 0.56 * natNoiseRot(wx, wz, 640, 0.940, 0.342, 11)
           + 0.30 * natNoiseRot(wx, wz, 210, 0.174, -0.985, 23)
           + 0.14 * natNoiseRot(wx, wz, 80, -0.707, 0.707, 29);
-  const t = Math.max(0, Math.min(1, (n - 0.43) / 0.17));
+  const t = Math.max(0, Math.min(1, (n - 0.385) / 0.17));
   return lo * hi * steep * t * t * (3 - 2 * t);
 }
 

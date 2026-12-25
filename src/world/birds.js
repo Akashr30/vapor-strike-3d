@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
 import { camera } from '../render/renderer.js';
 import { NATURE, natQuiet } from './nature.js';
+import { HAZE_U } from './haze.js';
 import { ISL_N, islRenderedY, islandHeightAt } from './world.js';
 import { terRenderedY, terrainHeightAt } from './terrain.js';
 import { _catPhase, carrier } from './carrier.js';
@@ -474,6 +475,7 @@ function brdBuild() {
   mat.defines = { STANDARD: '' };
   mat.customProgramCacheKey = () => 'gulls';
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, HAZE_U);
     sh.uniforms.uBT = brdUni; sh.uniforms.uBV = brdVis;
     sh.uniforms.uGull = brdGull; sh.uniforms.uBK = brdKeep;
     sh.vertexShader = sh.vertexShader

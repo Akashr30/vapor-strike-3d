@@ -7,15 +7,17 @@ import { clamp01, lerp, rand, smoothstep } from '../core/math.js';
 import { camera, scene } from '../render/renderer.js';
 import { C_HORIZON, SUN_DIR, rimLight, skyMat, sunLight } from '../render/sky.js';
 import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, sea } from './ocean.js';
-import { FOREST_E1, NATURE, TREELINE, forestDensity, natHash, natNoise } from './nature.js';
+import { NATURE, natNoise, natQuiet } from './nature.js';
+import { C_SNOW, C_SNOW_DUSK, NAT_G, NAT_SNOW_U, SUN_HX, SUN_HZ, SUN_U, landMaterial, natGround, natRot } from './land.js';
 // names an earlier module needs at run time (see core/late.js)
 provide({
-  get CLD_N() { return CLD_N; },
-  get cldA() { return cldA; },
-  get cldW() { return cldW; },
-  get cldX() { return cldX; },
-  get cldY() { return cldY; },
-  get cldZ() { return cldZ; },
+  // (the clouds as drawn: the nature layer has its own, see clouds.js)
+  get CLD_N() { return cldSky.on ? cldSky.n : CLD_N; },
+  get cldA() { return cldSky.on ? cldSky.a : cldA; },
+  get cldW() { return cldSky.on ? cldSky.w : cldW; },
+  get cldX() { return cldSky.on ? cldSky.x : cldX; },
+  get cldY() { return cldSky.on ? cldSky.y : cldY; },
+  get cldZ() { return cldSky.on ? cldSky.z : cldZ; },
   get hemiLight() { return hemiLight; },
 });
 
@@ -145,29 +147,28 @@ function applyTod(v) {
   CLD_BOT.lerpColors(a.cldB, b.cldB, f);
   islMat.color.lerpColors(a.islT, b.islT, f);
   if (NATURE) {
-    NAT_SNOW_U.value.lerpColors(C_NAT_SNOW, C_NAT_SNOW_DUSK, smoothstep(0.35, 1.0, v));
-    NAT_CLD_K.value = 0.40 * smoothstep(0.045, 0.20, e);
+    NAT_SNOW_U.value.lerpColors(C_SNOW, C_SNOW_DUSK, smoothstep(0.35, 1.0, v));
+    SUN_U.uCldK.value = 0.80 * smoothstep(0.045, 0.20, e);
   }
 }
 
 // ─────────────────────── islands ───────────────────────
 const ISL_N = 12;
-// NATURE doubles the spokes and nearly doubles the rings. The 22×10 grid was the
-// "billiard ball" floor: islProfile's ridge term and the 3/5/7 coastline harmonics
-// are both finer than it could draw, so silhouettes came out as smooth polygons and
-// every ridge as one long facet. Same field, same placement — just sampled closer.
-const ISL_SPOKES = NATURE ? 48 : 22;
+// NATURE samples the same field, in the same places, about four times as closely: at 22
+// spokes a coastline was a polygon with 80-unit sides. 96 spokes put a vertex every ~18
+// units along the shore of a big island.
+const ISL_SPOKES = NATURE ? 96 : 22;
 // normalized land-ring radii, bunched near the rim where the beach band and the
 // coastline wobble need the resolution; one extra ring is the underwater skirt
 const ISL_DL = NATURE
-  ? [0.06, 0.13, 0.20, 0.27, 0.34, 0.41, 0.48, 0.55, 0.62, 0.68, 0.74, 0.79, 0.84,
-     0.88, 0.92, 0.95, 0.975, 1.00]
+  ? [0.05, 0.10, 0.155, 0.21, 0.265, 0.32, 0.375, 0.43, 0.485, 0.54, 0.595, 0.65, 0.70, 0.75,
+     0.795, 0.835, 0.87, 0.90, 0.925, 0.95, 0.975, 1.00]
   : [0.11, 0.24, 0.37, 0.49, 0.61, 0.72, 0.82, 0.90, 0.955, 1.00];
-// NATURE: a BEACH APRON past the rim — three more rings at these fractions of a width
-// that islShore() picks per spoke (0 on a cliff coast, ~30-45 units on a gentle one).
-// The height FIELD is untouched: islandHeightAt() still says open sea out there, and
-// the apron is a visual skin no higher than a wave crest or two (see islShore).
-const ISL_APF = NATURE ? [0.45, 0.74, 1.0] : [];
+// NATURE: the FORESHORE past the rim, nine more rings that carry the land down through the
+// waterline and on under the sea, at these fractions of a width islShore() picks per
+// spoke. The height FIELD is untouched: islandHeightAt() still says open sea out there.
+// It is a visual skin that starts at the rim's own height and only ever falls.
+const ISL_APF = NATURE ? [0.16, 0.34, 0.52, 0.70, 0.86, 1.0, 1.35, 1.85, 2.5] : [];
 const ISL_RINGS = ISL_DL.length + ISL_APF.length + 1;
 const ISL_VN = 1 + ISL_RINGS * ISL_SPOKES;                 // verts per island
 const ISL_TN = ISL_SPOKES + (ISL_RINGS - 1) * ISL_SPOKES * 2;
@@ -203,315 +204,18 @@ const islMat = new THREE.MeshStandardMaterial({
   vertexColors: true, flatShading: true, roughness: 0.94, metalness: 0,
 });
 
-// ─────────────────────── nature ground (NATURE only) ───────────────────────
-// ONE painter for every piece of land — the mainland clipmap calls it too — so a
-// beach, a forest floor or a snowfield is the same colour on an island and on the
-// continent, and both follow nature.js's biome rule: the ground under a forest is
-// painted forest floor from the SAME forestDensity() the trees are planted by, so a
-// stand reads as a forest even between its trunks, and a clearing reads as a clearing.
-//
-// Bands, low to high: wet sand → meadow (lush in the regional lows) with dry-grass
-// patches → heath → alpine meadow above FOREST_E1 → bare rock by TREELINE → snow.
-// Every boundary is pushed around by noise at three scales (~1100 / 280 / 75 units),
-// because a band at a fixed height draws a contour line straight across a massif.
-//
-// Two things vertex colour cannot do at a 17-unit spacing go to the fragment shader
-// as a per-vertex weight pair (aNat): ROCK STRATA (a canyon wall spans two or three
-// vertices — horizontal layers need per-pixel height) and the SNOW EDGE (interpolated
-// weights smear white down a slope; the shader thresholds them against world-space
-// noise so the edge is crisp and ragged, and steep facets shed it to show the rock).
-const C_NAT_LUSH = new THREE.Color('#4d6a36');
-const C_NAT_FOREST = new THREE.Color('#2e4425');
-const C_NAT_FOREST2 = new THREE.Color('#465c2c');
-const C_NAT_DRY = new THREE.Color('#968c58');
-const C_NAT_HEATH = new THREE.Color('#6e5c4b');
-const C_NAT_ALPINE = new THREE.Color('#7a8a4d');
-const C_NAT_ROCKC = new THREE.Color('#5c5e60');      // cool granite, the other half of the rock
-const C_NAT_ROCKW = new THREE.Color('#9a7655');      // warm sandstone on the gorge walls
-const C_NAT_SCREE = new THREE.Color('#8e897f');
-const C_NAT_SUNROCK = new THREE.Color('#8a7a62');
-const C_NAT_SNOW = new THREE.Color('#e3e5e6');
-// The sun's bearing never changes (applyTod moves elevation only), and a cached tile
-// must paint the same at noon and at dusk or the land would seam where it refilled —
-// so the painter uses the day key's direction, fixed at load, not the live SUN_DIR.
-const NAT_SX = SUN_DIR.x, NAT_SY = SUN_DIR.y, NAT_SZ = SUN_DIR.z;
-const NAT_SH = 1 / (Math.sqrt(NAT_SX * NAT_SX + NAT_SZ * NAT_SZ) || 1);
-/**
- * natNoise on ROTATED axes. Value noise keeps its lattice's axis-aligned squares, and
- * every threshold below (patch edges, the tree line) sharpens them — from altitude
- * the land read as a quilt of square fields. Each octave is turned by its own angle
- * (cos/sin pairs), so no two lattices line up and the squares never stack.
- */
-function natRot(x, z, s, c, sn, salt) {
-  return natNoise((x * c - z * sn) / s, (x * sn + z * c) / s, salt);
-}
-/** natGround's output: linear r, g, b, then the strata weight and the snow weight. */
-const NAT_G = new Float32Array(5);
+const C_NAT_SUNROCK = new THREE.Color('#8a7a62');    // the classic look's sunlit rock (terrain.js)
 
-/**
- * Paint one land vertex into NAT_G. `e` is the true ground elevation (what the trees
- * read), `hb` the height above this coast's shoreline (the beach is the same width on
- * every coast), `slope` rise/run with (dx, dz) the uphill gradient, `g` how much the
- * rock goes warm sandstone (terGorge on the mainland; the shore cliff on an island)
- * and `top` an extra summit-rock weight (islands). `fs` is the slope the FOREST rule
- * reads, from the shared samplers (terrain.js terSlopeAt / islSlopeAt) — the very
- * number the tree planter feeds forestDensity at the same point; `slope` stays the
- * ring's own measure for rock, scree and snow.
- */
-function natGround(x, z, e, hb, slope, dx, dz, g, top, fs) {
-  const o = NAT_G;
-  if (e <= 0) {                                  // submerged shelf: dark wet rock
-    o[0] = C_ISL_ROCK.r * 0.18; o[1] = C_ISL_ROCK.g * 0.24; o[2] = C_ISL_ROCK.b * 0.30;
-    o[3] = 0; o[4] = 0;
-    return;
-  }
-  const nL = natRot(x, z, 1100, 0.8, 0.6, 31);       // regional
-  const nM = natRot(x, z, 280, 0.966, -0.259, 37);   // a slope's worth
-  const nS = natRot(x, z, 75, 0.423, 0.906, 41);     // a few facets
-  // 1. sand strip → meadow, lusher in the regional lows
-  const b1 = smoothstep(0.6, 3.6, hb + (nS - 0.5) * 2.5);
-  const lu = smoothstep(0.30, 0.70, nL);
-  let cr = lerp(C_ISL_GRASS.r, C_NAT_LUSH.r, lu);
-  let cg = lerp(C_ISL_GRASS.g, C_NAT_LUSH.g, lu);
-  let cb = lerp(C_ISL_GRASS.b, C_NAT_LUSH.b, lu);
-  cr = lerp(C_ISL_SAND.r, cr, b1); cg = lerp(C_ISL_SAND.g, cg, b1); cb = lerp(C_ISL_SAND.b, cb, b1);
-  // 2. dry grass in the low country, heath higher up — as PATCHES, two-sided noise
-  const pt = clamp01((0.7 * nM + 0.3 * nS - 0.50) * 3.6) * smoothstep(6, 16, e) * 0.78;
-  const hh = smoothstep(90, 150, e + (nS - 0.5) * 40);
-  cr = lerp(cr, lerp(C_NAT_DRY.r, C_NAT_HEATH.r, hh), pt);
-  cg = lerp(cg, lerp(C_NAT_DRY.g, C_NAT_HEATH.g, hh), pt);
-  cb = lerp(cb, lerp(C_NAT_DRY.b, C_NAT_HEATH.b, hh), pt);
-  // …and a field-sized two-sided mottle on the flat low ground (valley and canyon
-  // floors). Flat ground is lit uniformly, so ALBEDO is the only thing that can break
-  // it up — without this a gorge floor photographed as one sheet of green felt.
-  const lm = natRot(x, z, 120, 0.208, 0.978, 59), lg = (1 - smoothstep(0.30, 0.55, slope))
-           * (1 - smoothstep(90, 130, e)) * smoothstep(5, 12, e);
-  const lv = clamp01((0.42 - lm) * 3.2) * lg * 0.55, ld = clamp01((lm - 0.58) * 3.2) * lg * 0.50;
-  cr = lerp(lerp(cr, C_NAT_LUSH.r * 0.82, lv), C_NAT_DRY.r, ld);
-  cg = lerp(lerp(cg, C_NAT_LUSH.g * 0.82, lv), C_NAT_DRY.g, ld);
-  cb = lerp(lerp(cb, C_NAT_LUSH.b * 0.82, lv), C_NAT_DRY.b, ld);
-  // 3. alpine meadow over the forest, bare rock by the tree line (both lines ragged)
-  const ea = e + (nM - 0.5) * 40 + (nS - 0.5) * 14;
-  const al = smoothstep(FOREST_E1 - 15, FOREST_E1 + 20, ea);
-  cr = lerp(cr, C_NAT_ALPINE.r, al); cg = lerp(cg, C_NAT_ALPINE.g, al); cb = lerp(cb, C_NAT_ALPINE.b, al);
-  // 4. forest floor, from the very rule the trees are planted by
-  const fd = forestDensity(x, z, e, fs);
-  // (its own two tones follow a stand-sized noise, so a forest floor is never one
-  //  flat sheet of green either)
-  const ff = Math.min(1, fd * 1.3) * 0.88;
-  const fv = clamp01(0.55 * nS + 0.45 * natRot(x, z, 150, 0.616, -0.788, 53));
-  cr = lerp(cr, lerp(C_NAT_FOREST.r, C_NAT_FOREST2.r, fv), ff);
-  cg = lerp(cg, lerp(C_NAT_FOREST.g, C_NAT_FOREST2.g, fv), ff);
-  cb = lerp(cb, lerp(C_NAT_FOREST.b, C_NAT_FOREST2.b, fv), ff);
-  // the field mottle carries on under the forest as light and shade, so a wooded
-  // valley floor keeps its patchwork too
-  const fm = 1 + (lm - 0.5) * 0.7 * lg * ff;
-  cr *= fm; cg *= fm; cb *= fm;
-  // 5. rock: above the tree line, on steep faces, and on bare island summits. Its
-  //    own colour wanders between brown and cool granite, and goes warm sandstone
-  //    on the gorge walls so a canyon reads as cut stone, not as a green ditch.
-  const ar = smoothstep(TREELINE - 12, TREELINE + 22, ea);
-  const st = smoothstep(0.42, 0.88, slope) * smoothstep(2, 12, hb);
-  const rk = Math.max(ar, st, top * (1 - fd));
-  // (two scales, so a whole massif is not one rock colour)
-  const rc = smoothstep(0.30, 0.70, 0.62 * nM + 0.38 * nS);
-  let rr = lerp(C_ISL_ROCK.r, C_NAT_ROCKC.r, rc);
-  let rg = lerp(C_ISL_ROCK.g, C_NAT_ROCKC.g, rc);
-  let rb = lerp(C_ISL_ROCK.b, C_NAT_ROCKC.b, rc);
-  const gw = g > 0 ? smoothstep(0.05, 0.55, g) * (1 - ar) : 0;
-  rr = lerp(rr, C_NAT_ROCKW.r, gw); rg = lerp(rg, C_NAT_ROCKW.g, gw); rb = lerp(rb, C_NAT_ROCKW.b, gw);
-  // …warm where the face turns to the key light (flatShading lights the facet but
-  //    nothing else gives the ALBEDO a sun side)
-  const nInv = 1 / Math.sqrt(dx * dx + dz * dz + 1);
-  const lit = clamp01((-dx * NAT_SX + NAT_SY - dz * NAT_SZ) * nInv * 1.6);
-  const sl = lit * 0.55;
-  rr = lerp(rr, C_NAT_SUNROCK.r, sl); rg = lerp(rg, C_NAT_SUNROCK.g, sl); rb = lerp(rb, C_NAT_SUNROCK.b, sl);
-  // …and weathering STREAKS down the fall line: noise stretched along the gradient,
-  // so rain-darkened runnels and pale washes run downhill instead of across
-  if (slope > 0.3) {
-    const gl = 1 / Math.sqrt(dx * dx + dz * dz);
-    const ux = dx * gl, uz = dz * gl;
-    const sk = natNoise((x * uz - z * ux) / 46, (x * ux + z * uz) / 170, 103);
-    const sv = 1 + (sk - 0.5) * 0.36 * smoothstep(0.3, 0.8, slope);
-    rr *= sv; rg *= sv; rb *= sv;
-  }
-  cr = lerp(cr, rr, rk); cg = lerp(cg, rg, rk); cb = lerp(cb, rb, rk);
-  // 6. scree: the talus apron on moderate slopes under the high cliffs
-  const sc = smoothstep(0.26, 0.46, slope) * (1 - smoothstep(0.72, 1.0, slope))
-           * smoothstep(TREELINE - 45, TREELINE, ea) * smoothstep(0.40, 0.62, nS) * 0.8;
-  cr = lerp(cr, C_NAT_SCREE.r, sc); cg = lerp(cg, C_NAT_SCREE.g, sc); cb = lerp(cb, C_NAT_SCREE.b, sc);
-  // 7. snow weight (thresholded at 0.5 in the shader): a ragged line that sits LOWER
-  //    on faces turned from the sun and on gentle ground, higher on sunny steep rock
-  const hl = Math.sqrt(dx * dx + dz * dz) || 1;
-  const face = (-dx * NAT_SX - dz * NAT_SZ) * NAT_SH / hl * clamp01(slope * 3);
-  const snl = TREELINE + 34 + 26 * face + 40 * (nM - 0.5);
-  o[4] = clamp01((e - snl) / 26 + 0.5 + (0.45 - slope) * 0.35);
-  o[3] = Math.max(rk, sc) * (0.55 + 0.45 * gw);
-  // 8. brightness at two more scales, then the waterline darkening
-  const wet = 1 - 0.28 * (1 - smoothstep(0, 4.5, hb));
-  const m = wet * (0.90 + 0.20 * natRot(x, z, 520, 0.940, 0.342, 43))
-                * (0.94 + 0.12 * natHash(Math.round(x / 17), Math.round(z / 17), 47));
-  o[0] = cr * m; o[1] = cg * m; o[2] = cb * m;
-}
-
-// The fragment half: strata on steep rock, the snow edge, the smoothed cliff normal
-// and the cloud shadows. Injected into the shared land material, so islands and
-// mainland get it in one program — no extra draw call.
-//
-// aNat = (strata weight, snow weight, ground slope dh/dx, dh/dz). The slope is the
-// SMOOTH surface under the facets: flatShading lights every triangle by its own
-// normal, and on a wall that crosses the lattice at an angle the two triangles of each
-// quad (and the diagonals that alternate with them) came out as a regular harlequin of
-// light and dark teeth. On steep faces only, the lit normal leans toward the smooth one
-// — gentle ground keeps its crisp low-poly facets.
-const NAT_SNOW_U = { value: new THREE.Color().copy(C_NAT_SNOW) };
-// snow ALBEDO through the grade: at dusk the shadow side is lit almost only by the
-// blue-violet sky fill, through a bluish land tint — a full #e3e5e6 there turned every
-// shaded snowfield saturated periwinkle and made it the brightest thing on the ground.
-// A darker, faintly warm albedo keeps it reading as snow in shade.
-const C_NAT_SNOW_DUSK = new THREE.Color('#b2aaa4');
-// CLOUD SHADOWS: the NAT_CLD nearest shadows (cldShade picks them each frame), each
-// (x, z, cloud height, footprint radius) + density; the shader traces the fragment up
-// the live sun direction to the cloud's height and darkens it inside a soft, lumpy
-// disc. uCldK scales it with how much of the light the sun actually carries: 0.40 at
-// noon, nothing once the sun sits on the horizon. Land only (the sea is ocean.js's).
-const NAT_CLD = 8;
-const NAT_CLD_U = { value: [] };
-const NAT_CLD_D = { value: new Float32Array(NAT_CLD) };
-for (let i = 0; i < NAT_CLD; i++) NAT_CLD_U.value.push(new THREE.Vector4(0, 0, 1e5, 1));
-const NAT_CLD_K = { value: 0 };
-const NAT_SUN_U = { value: SUN_DIR };
-// (unrolled with constant indices: SwiftShader, and so possibly some drivers, read
-//  only element 0 of a uniform array indexed by the loop counter here)
-let NAT_CLD_GLSL = '';
-for (let k = 0; k < NAT_CLD; k++) NAT_CLD_GLSL += `
-          { vec4 c = uCld[${k}]; float h = max(c.z - vNatW.y, 0.0);
-            vec2 q = (vNatW.xz + sd * h - c.xy) / c.w;
-            float d = length(vec2(dot(q, sh) * el, q.x * sh.y - q.y * sh.x))
-                    + 0.30 * (natN(q * 2.3 + c.xy * 0.01) - 0.5);
-            cs = max(cs, uCldD[${k}] * step(0.001, h) * (1.0 - smoothstep(0.55, 1.0, d))); }`;
-function natMaterial(mat) {
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uNatSnow = NAT_SNOW_U;
-    sh.uniforms.uCld = NAT_CLD_U; sh.uniforms.uCldD = NAT_CLD_D;
-    sh.uniforms.uCldK = NAT_CLD_K; sh.uniforms.uNatSun = NAT_SUN_U;
-    sh.vertexShader = 'attribute vec4 aNat;\nvarying vec4 vNat;\nvarying vec3 vNatW;\n'
-      + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-        vNat = aNat;
-        vNatW = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    sh.fragmentShader = `varying vec4 vNat;
-      varying vec3 vNatW;
-      uniform vec3 uNatSnow;
-      uniform vec4 uCld[${NAT_CLD}];
-      uniform float uCldD[${NAT_CLD}];
-      uniform float uCldK;
-      uniform vec3 uNatSun;
-      float natH(vec2 p) {
-        vec3 q = fract(vec3(p.xyx) * 0.1031);
-        q += dot(q, q.yzx + 33.33);
-        return fract((q.x + q.y) * q.z);
-      }
-      float natN(vec2 p) {
-        vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(natH(i), natH(i + vec2(1.0, 0.0)), u.x),
-                   mix(natH(i + vec2(0.0, 1.0)), natH(i + vec2(1.0, 1.0)), u.x), u.y);
-      }
-` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      // the facet's own world normal — flat per triangle, like the lighting
-      vec3 natFN = normalize(cross(dFdx(vNatW), dFdy(vNatW)));
-      float natUp = abs(natFN.y);
-      {
-        float dist = length(vViewPosition);
-        // STRATA, on real cliffs only. Bedding is not ruled: the layers dip and swell
-        // (two warps), their THICKNESS varies (the layer index runs on a height that
-        // is itself stretched by a slow noise of height), only some layers part with a
-        // dark seam and each seam its own width, and whole faces are left unbedded or
-        // eroded by a patch noise. Faded by the layer frequency on screen (fwidth),
-        // so it can never alias into moire at range, and by distance.
-        float hy = vNatW.y + 9.0 * natN(vNatW.xz * 0.0037) + 3.0 * natN(vNatW.xz * 0.016);
-        float lf = (hy + 14.0 * natN(vec2(hy * 0.021, 5.0))) * 0.082;
-        float li = floor(lf), fr = fract(lf);
-        float lh = natH(vec2(li, 17.0)), lp = natH(vec2(li, 29.0));
-        float pw = mix(0.05, 0.20, lp);
-        float parting = 1.0 - step(0.42, lp) * 0.22 * (1.0 - smoothstep(0.0, pw, fr));
-        float bed = smoothstep(0.22, 0.55, natN(vNatW.xz * 0.0034 + vec2(hy * 0.003, 0.0)))
-                  * (0.55 + 0.45 * natN(vec2(li * 0.7, vNatW.x * 0.004 + vNatW.z * 0.003)));
-        float aa = 1.0 - smoothstep(0.18, 0.45, fwidth(lf));
-        float sk = vNat.x * smoothstep(0.66, 0.42, natUp) * bed * aa
-                 * (1.0 - smoothstep(450.0, 1150.0, dist));
-        vec3 tone = mix(vec3(0.75, 0.74, 0.79), vec3(1.24, 1.12, 0.95), lh) * parting;
-        diffuseColor.rgb *= mix(vec3(1.0), tone, sk);
-        // SNOW: the vertex weight against two octaves of world noise, and steep
-        // facets shed it so the rock shows through
-        float sn = vNat.y + 0.30 * (natN(vNatW.xz * 0.031) - 0.5) + 0.12 * (natN(vNatW.xz * 0.11) - 0.5);
-        float sw = smoothstep(0.46, 0.54, sn) * smoothstep(0.52, 0.74, natUp);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uNatSnow * diffuse, sw);
-        // CLOUD SHADOWS
-        if (uCldK > 0.0) {
-          float cs = 0.0;
-          vec2 sd = uNatSun.xz / max(uNatSun.y, 0.03);
-          // a cloud is a BLOB, not a disc: under a low sun its shadow stretches
-          // down-sun (top and base land apart), so the footprint is an ellipse
-          vec2 sh = normalize(uNatSun.xz + vec2(1e-5, 0.0));
-          float el = 1.0 / clamp(1.0 + 0.32 * length(sd), 1.0, 2.4);
-          ${NAT_CLD_GLSL}
-          diffuseColor.rgb *= 1.0 - uCldK * cs;
-        }
-      }`).replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-      {
-        vec3 nS = normalize(vec3(-vNat.z, 1.0, -vNat.w));
-        vec3 nSV = normalize((viewMatrix * vec4(nS, 0.0)).xyz);
-        if (dot(nSV, normal) < 0.0) nSV = -nSV;
-        // weighted by the steeper of the facet and the smooth surface, so the gentler
-        // triangle at a wall's foot blends with the wall it touches instead of
-        // standing out as a lit tooth
-        float upM = min(natUp, nS.y);
-        normal = normalize(mix(normal, nSV, 0.74 * (1.0 - smoothstep(0.58, 0.93, upM))
-                                           * step(vNat.w, 1000.0)));
-      }`);
-  };
-}
-
-/**
- * Pick the NAT_CLD cloud shadows nearest the patch of ground the camera is looking at
- * and write them into the land shader's uniforms. Shadows land well DOWN-SUN of their
- * clouds at this low sun (four times the cloud's height at noon), so the choice is by
- * where the shadow falls, not by where the cloud is.
- */
-const _cldPick = new Int32Array(NAT_CLD), _cldPickD = new Float32Array(NAT_CLD);
-function cldShade() {
-  const sy = Math.max(SUN_DIR.y, 0.03), sx = SUN_DIR.x / sy, sz = SUN_DIR.z / sy;
-  camera.getWorldDirection(_wl2);
-  const fl = Math.sqrt(_wl2.x * _wl2.x + _wl2.z * _wl2.z) || 1;
-  const ahead = 300 + Math.max(0, camera.position.y) * 0.8;
-  const fx = camera.position.x + _wl2.x / fl * ahead, fz = camera.position.z + _wl2.z / fl * ahead;
-  // the ground there, so the pick projects each cloud onto the right height
-  const gy = late._terLive ? Math.max(0, late.groundHeightAt(fx, fz)) : 0;
-  let n = 0;
-  for (let i = 0; i < CLD_N; i++) {
-    const h = cldY[i] - gy;
-    const dx = cldX[i] - sx * h - fx, dz = cldZ[i] - sz * h - fz;
-    const d = dx * dx + dz * dz;
-    if (n < NAT_CLD) { _cldPick[n] = i; _cldPickD[n] = d; n++; continue; }
-    let worst = 0;
-    for (let j = 1; j < NAT_CLD; j++) if (_cldPickD[j] > _cldPickD[worst]) worst = j;
-    if (d < _cldPickD[worst]) { _cldPick[worst] = i; _cldPickD[worst] = d; }
-  }
-  for (let j = 0; j < NAT_CLD; j++) {
-    const i = _cldPick[j];
-    NAT_CLD_U.value[j].set(cldX[i], cldZ[i], cldY[i] - cldH[i] * 0.35, cldW[i] * 0.78);
-    NAT_CLD_D.value[j] = clamp01(cldA[i] * 1.25);
-  }
-}
-if (NATURE) natMaterial(islMat);
-// dev: the land shader's live inputs, for staging and probes
-if (NATURE && G.dev) window.__LAND = { cld: NAT_CLD_U, cldD: NAT_CLD_D, cldK: NAT_CLD_K, snow: NAT_SNOW_U,
-  shore: (n) => { islShore(islands[n]); return { b: Array.from(SH_B), r: Array.from(SH_R), t: Array.from(SH_T) }; } };
+if (NATURE) landMaterial(islMat);
+// dev: the land's live inputs, for staging and probes
+if (NATURE && G.dev) window.__LAND = { sun: SUN_U, snow: NAT_SNOW_U,
+  shore: (n) => { islShore(islands[n]); return { b: Array.from(SH_B), r: Array.from(SH_R), w: Array.from(SH_E) }; } };
 const islGeo = new THREE.BufferGeometry();
 const islPosA = new Float32Array(ISL_N * ISL_VN * 3);
 const islNorA = new Float32Array(ISL_N * ISL_VN * 3);
 const islColA = new Float32Array(ISL_N * ISL_VN * 3);
-const islNatA = NATURE ? new Float32Array(ISL_N * ISL_VN * 4) : null;   // strata, snow, slope x/z
+const islNatA = NATURE ? new Float32Array(ISL_N * ISL_VN * 4) : null;   // bedding, snow, slope x/z
+const islMatA = NATURE ? new Uint8Array(ISL_N * ISL_VN * 4) : null;     // rock, forest, rock tone, horizon
 const islIdxA = new Uint16Array(ISL_N * ISL_TN * 3);
 const islIdxRef = new Uint16Array(ISL_N * ISL_TN * 3);     // template: island n in slot n
 const islIdxView = [];
@@ -536,7 +240,10 @@ const islIdxView = [];
   islGeo.setAttribute('position', new THREE.BufferAttribute(islPosA, 3));
   islGeo.setAttribute('normal', new THREE.BufferAttribute(islNorA, 3));
   islGeo.setAttribute('color', new THREE.BufferAttribute(islColA, 3));
-  if (NATURE) islGeo.setAttribute('aNat', new THREE.BufferAttribute(islNatA, 4));
+  if (NATURE) {
+    islGeo.setAttribute('aNat', new THREE.BufferAttribute(islNatA, 4));
+    islGeo.setAttribute('aMat', new THREE.BufferAttribute(islMatA, 4, true));
+  }
   islGeo.setIndex(new THREE.BufferAttribute(islIdxA, 1));
   islGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
 }
@@ -548,7 +255,24 @@ for (let n = 0; n < ISL_N; n++) {
 G.islands = islands;         // step 12 (terrain proximity) reads this
 const isl = new THREE.Mesh(islGeo, islMat);
 isl.frustumCulled = false;
-scene.add(isl);
+// NATURE: one mesh per island over the SAME buffers, each drawing its own stretch of an
+// index that never changes. Packing the visible islands into one index meant sending all
+// of it again whenever one came into view, and at this density that is 400 KB in a frame.
+const islMeshes = [];
+if (!NATURE) scene.add(isl);
+else natQuiet(() => {
+  islIdxA.set(islIdxRef);
+  for (let n = 0; n < ISL_N; n++) {
+    const g = new THREE.BufferGeometry();
+    for (const k in islGeo.attributes) if (k !== 'normal') g.setAttribute(k, islGeo.attributes[k]);
+    g.setIndex(islGeo.index);
+    g.setDrawRange(n * ISL_TN * 3, ISL_TN * 3);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
+    const m = new THREE.Mesh(g, islMat);
+    m.matrixAutoUpdate = false; m.visible = false;
+    islMeshes.push(m); scene.add(m);
+  }
+}, 0x49534C41);
 let _islMask = -1;           // bitmask of the set currently packed into the index
 
 /** Coastline wobble: 3 harmonics, so an outline is never a circle. */
@@ -663,7 +387,17 @@ function islRenderedY(n, x, z) {
   const base = n * ISL_VN;
   let y = islTriY(base, base + 1 + i, base + 1 + j, x, z);
   if (y === y) return y;
-  for (let k = 0; k < ISL_RINGS - 1; k++) {
+  // the ring it should be in, from its share of the way out to the rim along this spoke,
+  // then the rings either side of that, alternately, until one holds the point
+  const p0 = (base + 1 + (ISL_DL.length - 1) * ISL_SPOKES + i) * 3;
+  const rx = islPosA[p0] - o.x, rz = islPosA[p0 + 2] - o.z;
+  const f = Math.sqrt((dx * dx + dz * dz) / (rx * rx + rz * rz));
+  let g = 0;
+  while (g < ISL_DL.length - 1 && ISL_DL[g + 1] < f) g++;
+  if (f > 1) g = Math.min(ISL_RINGS - 2, ISL_DL.length - 1 + Math.floor((f - 1) * 25));
+  for (let d = 0; d < ISL_RINGS; d++) for (let sg = 0; sg < (d ? 2 : 1); sg++) {
+    const k = sg ? g - d : g + d;
+    if (k < 0 || k > ISL_RINGS - 2) continue;
     const r0 = base + 1 + k * ISL_SPOKES, r1 = r0 + ISL_SPOKES;
     y = islTriY(r0 + i, r1 + i, r1 + j, x, z); if (y === y) return y;
     y = islTriY(r0 + i, r1 + j, r0 + j, x, z); if (y === y) return y;
@@ -672,36 +406,27 @@ function islRenderedY(n, x, z) {
 }
 
 // ─────────────────────── island shores (NATURE only) ───────────────────────
-// The height field gives every island the same shore: smoothstep(1.0, 0.90, r) drops
-// the whole tableland into the sea over the last tenth of the radius, so painting it
-// by slope alone wrapped each island in one uniform cliff ring — the 'flower pot'.
-// The field must not change (it is solid, and every multiplayer client shares it), so
-// the SHORE is decided per spoke from what the field already says, plus a coastline
+// The height field gives every island the same shore: it drops the whole tableland to the
+// rim, 5 units up, over the last tenth of the radius, and there the land simply ends. A
+// wall under the rim is what made an island look like a slab laid on the water.
+// The field must not change (it is solid, and every multiplayer client shares it), so the
+// land carries on past it, visually, down through the waterline and under the sea. What
+// kind of shore is decided per spoke from what the field already says, plus a coastline
 // noise seeded by the island's own record (every client draws the same coast):
-//   • BEACH where that bearing's shore cliff is low and gentle: a sand apron laid past
-//     the rim (ISL_APF), its berm just above the swell so palms can stand on it, and
-//     the bluff behind it draped green;
-//   • ROCK where the cliff is genuinely steep: cool grey, brown or dark basalt by
-//     sector — never the one warm sandstone band — with bedding only on some of it;
-//   • GREEN everywhere else: meadow carried down the shore cliff to a thin strand.
-// The apron is a visual skin over open sea: islandHeightAt() says 0 there, and the
-// berm (~11) sits about where a wave crest already reaches, so nothing you can fly
-// into disagrees with what you see by more than the swell itself.
-const ISL_NOSMOOTH = 1e4;                      // aNat.w sentinel: keep the flat facets
+//   • BEACH where that bearing's shore cliff is low and gentle: 45-90 units of sand;
+//   • ROCK where the cliff is steep: a short broken ledge that drops away into deep water;
+//   • GREEN everywhere else: meadow down to a strip of shingle.
+// The sea is calm inside the shallows (ocean.js), so the waterline lies on that slope.
 const SH_B = new Float32Array(ISL_SPOKES);     // beach weight
 const SH_R = new Float32Array(ISL_SPOKES);     // rock-coast weight
-const SH_E = new Float32Array(ISL_SPOKES);     // apron width, in disc radii
-const SH_T = new Float32Array(ISL_SPOKES);     // rock tone selector
+const SH_E = new Float32Array(ISL_SPOKES);     // foreshore width, in disc radii
+const SH_T = new Float32Array(ISL_SPOKES);     // rock tone
 const SH_S = new Float32Array(ISL_SPOKES);     // bedding gate
-const SH_Y = new Float32Array(ISL_SPOKES);     // berm height
-const C_SH_SAND = new THREE.Color('#c2ae88');
-const C_SH_WET = new THREE.Color('#857559');
-// (darker and cooler than they look in a swatch: the key light is warm and strong,
-//  and at #686a6c a sunlit cliff photographed as the same tan as the sand below it)
-const C_SH_GRANITE = new THREE.Color('#4c545d');
-const C_SH_BROWN = new THREE.Color('#544a42');
-const C_SH_BASALT = new THREE.Color('#33353a');
-const C_SH_PALE = new THREE.Color('#767880');
+// heights of the foreshore's rings, rim side first, for each kind of coast
+const SH_Y_BEACH = [4.5, 3.3, 1.9, 0.3, -1.5, -3.2, -5.4, -9.5, -17];
+const SH_Y_ROCK = [4.3, 2.2, -1.0, -4.2, -7.0, -9.6, -13, -18, -24];
+const SH_Y_GREEN = [4.0, 2.7, 1.1, -1.0, -3.2, -5.4, -8.6, -13, -20];
+const C_SH_SAND = new THREE.Color('#cdb891'), C_SH_SHINGLE = new THREE.Color('#7d776b');
 
 /** Classify island o's coast, spoke by spoke, into SH_*. Pure function of the record. */
 function islShore(o) {
@@ -718,41 +443,41 @@ function islShore(o) {
     const bw = smoothstep(1.05, 0.50, sCl + (nB - 0.5) * 1.1);
     SH_B[i] = bw;
     SH_R[i] = smoothstep(0.80, 1.35, sCl + (nR - 0.5) * 0.9) * (1 - bw);
-    SH_E[i] = bw * (20 + 0.07 * o.R) / o.R;
+    // (a second, finer noise frays the width, so a beach has spits and coves)
+    const wv = 0.62 + 0.76 * natNoise(ox + ca * 5.5, oz + sa * 5.5, 79);
+    SH_E[i] = wv * lerp(lerp(38, 26, SH_R[i]), 52 + 0.10 * o.R, bw) / o.R;
     SH_T[i] = natNoise(ox + ca * 2.9 - 4, oz + sa * 2.9 + 7, 71);
     SH_S[i] = smoothstep(0.55, 0.78, natNoise(ox + ca * 1.3 + 3, oz + sa * 1.3 - 5, 73));
-    SH_Y[i] = 10.4 + 0.9 * natNoise(ox + ca * 6, oz + sa * 6, 79);
   }
+}
+
+/**
+ * NATURE: what the drawn land adds to the smooth height field, at a world point: knolls
+ * and broken ground a few units high. It stays inside the jet's own belly clearance
+ * (TER_HIT, 3.2), so what you see and what you can hit never disagree by a visible gap.
+ */
+function islBump(x, z) {
+  return 3.0 * (natRot(x, z, 41, 0.79, 0.61, 107) - 0.32) + 1.5 * (natRot(x, z, 19, 0.36, -0.93, 109) - 0.4);
 }
 
 /** Regenerate one island's vertex block in world space. Only runs on recycle. */
 function islBuild(n) {
+  if (NATURE) { islBuildN(n); return; }
   const o = islands[n];
   const base = n * ISL_VN, c = Math.cos(o.rot), s = Math.sin(o.rot);
-  const ND = ISL_DL.length;
-  if (NATURE) islShore(o);
   for (let vi = 0; vi < ISL_VN; vi++) {
-    let a = 0, pn = 0, rw = 0, skirt = false, apron = -1, i = 0, k = -1;
+    let a = 0, pn = 0, rw = 0, skirt = false;
     if (vi > 0) {
-      k = ((vi - 1) / ISL_SPOKES) | 0; i = (vi - 1) % ISL_SPOKES;
+      const k = ((vi - 1) / ISL_SPOKES) | 0, i = (vi - 1) % ISL_SPOKES;
       a = (i / ISL_SPOKES) * Math.PI * 2;
       const w = islWob(o, a);
       skirt = k === ISL_RINGS - 1;
-      if (NATURE && !skirt && k >= ND) apron = ISL_APF[k - ND];
-      pn = skirt || apron >= 0 ? 1 + (NATURE ? SH_E[i] * (skirt ? 1 : apron) : 0) : ISL_DL[k];
-      rw = skirt ? (NATURE ? pn * w : w) + ISL_SKIRT : pn * w;
+      pn = skirt ? 1 : ISL_DL[k];
+      rw = skirt ? w + ISL_SKIRT : pn * w;
     }
     const nx = Math.cos(a) * pn, nz = -Math.sin(a) * pn;
-    const hr = skirt || apron >= 0 ? 0 : islProfile(o, nx, nz);
-    let y = skirt ? ISL_RIM - ISL_DROP : ISL_RIM + hr * o.H;
-    if (NATURE && !skirt) {
-      // the beach: the rim vertex rises to the berm, the apron falls to the swash
-      const bw = SH_B[i], by = SH_Y[i];
-      if (apron >= 0) {
-        const bp = apron < 0.5 ? by - 0.3 : apron < 0.9 ? 6.8 : 3.0;
-        y = lerp(ISL_RIM - 1.2 * apron, bp, bw);
-      } else if (k === ND - 1) y = lerp(ISL_RIM, by, bw);
-    }
+    const hr = skirt ? 0 : islProfile(o, nx, nz);
+    const y = skirt ? ISL_RIM - ISL_DROP : ISL_RIM + hr * o.H;
     // analytic gradient: drives the normal AND the rock-on-steep-faces mix
     islGrad(o, nx, nz);
     const gx = _IG[0], gz = _IG[1];
@@ -765,7 +490,6 @@ function islBuild(n) {
     islNorA[k3] = (-gx * c - gz * s) * inv;
     islNorA[k3 + 1] = inv;
     islNorA[k3 + 2] = (gx * s - gz * c) * inv;
-    if (NATURE) { islPaintN(o, k3, i, skirt ? 2 : apron >= 0 ? 1 : 0, apron, pn, hr, y, gx, gz, c, s); continue; }
 
     // ── banding, as four sequential mixes so the bands never fight each other.
     // The BEACH boundary is in metres (a shoreline is the same width on every
@@ -798,94 +522,140 @@ function islBuild(n) {
     islColA[k3] = cr * m; islColA[k3 + 1] = cg * m; islColA[k3 + 2] = cb * m;
   }
   const A = islGeo.attributes;
-  if (NATURE) {
-    // upload only this island's block: the other eleven did not change
-    const v0 = n * ISL_VN;
-    A.position.addUpdateRange(v0 * 3, ISL_VN * 3);
-    A.normal.addUpdateRange(v0 * 3, ISL_VN * 3);
-    A.color.addUpdateRange(v0 * 3, ISL_VN * 3);
-    A.aNat.addUpdateRange(v0 * 4, ISL_VN * 4);
-    A.aNat.needsUpdate = true;
-  }
   A.position.needsUpdate = true;
   A.normal.needsUpdate = true;
   A.color.needsUpdate = true;
 }
 
 /**
- * NATURE island colour: the shared painter, fed the TRUE elevation (the forest rule
- * and the snow line are absolute, so an island and the mainland agree on them) and a
- * world-space gradient. The analytic gx/gz are in the island's local frame; rotate
- * them like the normal so the sun-side and snow-shadow tests face the right way.
- * Bare summit rock rides on the relative height, so a tall island still gets its top.
- * `kind` 0 = land ring, 1 = beach apron (f = its fraction), 2 = the underwater skirt;
- * the coast treatment comes from islShore()'s classification of spoke i.
+ * NATURE: island n's vertices, its foreshore and its true (mesh) slopes, at once: the
+ * trees and the sea read them the same frame. The PAINT follows over the next few frames
+ * (islPaintStep), out in the haze where a recycled island always lands.
  */
-function islPaintN(o, k3, i, kind, f, pn, hr, y, gx, gz, c, s) {
-  const k4 = (k3 / 3) * 4;
-  islNatA[k4] = 0; islNatA[k4 + 1] = 0; islNatA[k4 + 2] = 0; islNatA[k4 + 3] = ISL_NOSMOOTH;
-  if (kind === 2) {
-    islColA[k3] = C_ISL_ROCK.r * 0.18; islColA[k3 + 1] = C_ISL_ROCK.g * 0.24;
-    islColA[k3 + 2] = C_ISL_ROCK.b * 0.30;
-    return;
-  }
-  const x = islPosA[k3], z = islPosA[k3 + 2];
-  const bw = SH_B[i], rkw = SH_R[i];
-  const t = o.tint;
-  if (kind === 1) {
-    // sand: dry on the berm, wet and darker toward the swash, a little mottle; where
-    // this spoke has no beach the (collapsed) apron is the dark wet foot of the cliff
-    const wt = smoothstep(0.42, 0.95, f + (natRot(x, z, 22, 0.6, 0.8, 83) - 0.5) * 0.3);
-    const m = (0.93 + 0.12 * natRot(x, z, 35, 0.94, -0.34, 89)) * t;
-    const wr = C_ISL_ROCK.r * 0.30, wg = C_ISL_ROCK.g * 0.34, wb = C_ISL_ROCK.b * 0.38;
-    islColA[k3] = lerp(wr, lerp(C_SH_SAND.r, C_SH_WET.r, wt) * m, bw);
-    islColA[k3 + 1] = lerp(wg, lerp(C_SH_SAND.g, C_SH_WET.g, wt) * m, bw);
-    islColA[k3 + 2] = lerp(wb, lerp(C_SH_SAND.b, C_SH_WET.b, wt) * m, bw);
-    return;
-  }
-  const wx = gx * c + gz * s, wz = -gx * s + gz * c;
-  // (the slope IS islSlopeAt() at this vertex — islGrad on the same disc point)
-  const sl = Math.sqrt(gx * gx + gz * gz);
-  // the shore cliff band: off rock coasts the meadow drapes it, so the painter sees a
-  // gentler face for ROCK (the forest rule still gets the true slope, sl)
-  const band = smoothstep(0.84, 0.93, pn);
-  const veg = band * (1 - rkw);
-  natGround(x, z, y, y - ISL_RIM + 0.5, sl * (1 - 0.62 * veg),
-    wx, wz, 0, smoothstep(0.80, 1.0, hr) * 0.85, sl);
-  let cr = NAT_G[0], cg = NAT_G[1], cb = NAT_G[2];
-  // green coasts: the meadow comes down the bluff green, not as dry-grass patches
-  const gv = veg * 0.45;
-  cr = lerp(cr, C_NAT_LUSH.r, gv); cg = lerp(cg, C_NAT_LUSH.g, gv); cb = lerp(cb, C_NAT_LUSH.b, gv);
-  // rock coasts: the sector's own stone, weathered in patches, dark and wet at the foot
-  const rf = rkw * band;
-  if (rf > 0) {
-    const tt = SH_T[i];
-    let rr, rg, rb;
-    if (tt < 0.5) {
-      const u = smoothstep(0.2, 0.5, tt);
-      rr = lerp(C_SH_GRANITE.r, C_SH_BROWN.r, u); rg = lerp(C_SH_GRANITE.g, C_SH_BROWN.g, u); rb = lerp(C_SH_GRANITE.b, C_SH_BROWN.b, u);
-    } else {
-      const u = smoothstep(0.5, 0.8, tt);
-      rr = lerp(C_SH_BROWN.r, C_SH_BASALT.r, u); rg = lerp(C_SH_BROWN.g, C_SH_BASALT.g, u); rb = lerp(C_SH_BROWN.b, C_SH_BASALT.b, u);
+const _inrm = NATURE ? new Float32Array(ISL_VN * 3) : null;
+const islPaintAt = new Int32Array(ISL_N).fill(-1);     // next vertex to paint; -1 = done
+let islGen = 0;                                        // counts rebuilds (shore.js)
+function islBuildN(n) {
+  const o = islands[n], base = n * ISL_VN, c = Math.cos(o.rot), s = Math.sin(o.rot);
+  const ND = ISL_DL.length, NA = ISL_APF.length, P = islPosA;
+  islShore(o);
+  for (let vi = 0; vi < ISL_VN; vi++) {
+    let a = 0, pn = 0, rw = 0, y, k = -1, i = 0;
+    if (vi > 0) {
+      k = ((vi - 1) / ISL_SPOKES) | 0; i = (vi - 1) % ISL_SPOKES;
+      a = (i / ISL_SPOKES) * Math.PI * 2;
+      const w = islWob(o, a);
+      pn = k < ND ? ISL_DL[k] : 1 + SH_E[i] * (k - ND < NA ? ISL_APF[k - ND] : 3.2);
+      rw = pn * w;
     }
-    const wv = smoothstep(0.55, 0.80, natRot(x, z, 48, 0.42, 0.91, 97)) * 0.55;
-    rr = lerp(rr, C_SH_PALE.r, wv); rg = lerp(rg, C_SH_PALE.g, wv); rb = lerp(rb, C_SH_PALE.b, wv);
-    const m = 0.86 + 0.26 * natRot(x, z, 26, 0.80, -0.60, 101);
-    const foot = 1 - 0.55 * (1 - smoothstep(0.5, 9, y - ISL_RIM));
-    cr = lerp(cr, rr * m * foot, rf); cg = lerp(cg, rg * m * foot, rf); cb = lerp(cb, rb * m * foot, rf);
+    const ca = Math.cos(a), sa = Math.sin(a), lx = ca * rw, lz = -sa * rw, k3 = (base + vi) * 3;
+    const x = P[k3] = o.x + (lx * o.sx * c + lz * s) * o.R, z = P[k3 + 2] = o.z + (-lx * o.sx * s + lz * c) * o.R;
+    if (k < ND) {
+      const hr = islProfile(o, ca * pn, -sa * pn);
+      y = ISL_RIM + hr * o.H + islBump(x, z) * smoothstep(1.0, 0.93, pn);
+    } else if (k - ND < NA) {
+      const q = k - ND, bw = SH_B[i], rk = SH_R[i];
+      y = lerp(lerp(SH_Y_GREEN[q], SH_Y_ROCK[q], rk), SH_Y_BEACH[q], bw);
+      // a rock ledge is broken: blocks and gaps, not a ramp
+      y += rk * 3.6 * (natRot(x, z, 13, 0.6, 0.8, 113) - 0.5) * (q < 4 ? 1 : 0.4) + 0.7 * (natRot(x, z, 24, 0.9, -0.44, 127) - 0.5);
+      if (q > 4) y += (q - 4) * 2.4 * (natRot(x, z, 70, 0.31, 0.95, 149) - 0.5);
+    } else y = -30;
+    P[k3 + 1] = y;
   }
-  // beaches: the rim vertex IS the berm, and the sand climbs a little way up the bluff
-  const sw = bw * smoothstep(0.95, 1.0, pn);
-  if (sw > 0) {
+  // the mesh's own normals, as slopes: the shader's smooth surface, foreshore included
+  _inrm.fill(0);
+  const ix = islIdxView[n];
+  for (let t = 0; t < ix.length; t += 3) {
+    const a = ix[t] * 3, b = ix[t + 1] * 3, d = ix[t + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2];
+    const mx = uy * vz - uz * vy, my = uz * vx - ux * vz, mz = ux * vy - uy * vx;
+    for (const q of [a, b, d]) { const w = q - base * 3; _inrm[w] += mx; _inrm[w + 1] += my; _inrm[w + 2] += mz; }
+  }
+  for (let vi = 0; vi < ISL_VN; vi++) {
+    const k = vi * 3, k4 = (base + vi) * 4, l = Math.hypot(_inrm[k], _inrm[k + 1], _inrm[k + 2]) || 1;
+    const up = Math.max(_inrm[k + 1], 0.12 * l);
+    islNatA[k4 + 2] = -_inrm[k] / up; islNatA[k4 + 3] = -_inrm[k + 2] / up;
+  }
+  islSend(islGeo.attributes.position, n, 3); islSend(islGeo.attributes.aNat, n, 4);
+  islPaintAt[n] = 0; islGen++;
+}
+/** Upload island n's block of one buffer: the other eleven did not change. */
+function islSend(at, n, w) { at.addUpdateRange(n * ISL_VN * w, ISL_VN * w); at.needsUpdate = true; }
+/** Paint up to `budget` waiting vertices; an island's colours go up once it is finished. */
+function islPaintStep(budget) {
+  for (let n = 0; n < ISL_N && budget > 0; n++) {
+    if (islPaintAt[n] < 0) continue;
+    const o = islands[n], v1 = Math.min(ISL_VN, islPaintAt[n] + budget);
+    islShore(o);
+    for (let vi = islPaintAt[n]; vi < v1; vi++) islPaintN(o, n * ISL_VN + vi, vi);
+    budget -= v1 - islPaintAt[n];
+    islPaintAt[n] = v1 < ISL_VN ? v1 : -1;
+    if (v1 < ISL_VN) return;
+    const A = islGeo.attributes;
+    islSend(A.color, n, 3); islSend(A.aNat, n, 4); islSend(A.aMat, n, 4);
+  }
+}
+
+/**
+ * The tangent of the angle the island itself rises to in front of the sun, seen from
+ * (x, y, z): the shader compares it with the sun's height, so the hills throw shade that
+ * lengthens through the day.
+ */
+const ISL_HZ = [16, 36, 64, 102, 155, 225];
+function islHorizon(o, x, y, z) {
+  const c = Math.cos(o.rot), s = Math.sin(o.rot);
+  let t = 0;
+  for (let k = 0; k < ISL_HZ.length; k++) {
+    const X = (x + SUN_HX * ISL_HZ[k] - o.x) / o.R, Z = (z + SUN_HZ * ISL_HZ[k] - o.z) / o.R;
+    const lx = (X * c - Z * s) / o.sx, lz = X * s + Z * c, w = islWob(o, Math.atan2(-lz, lx)) || 1;
+    const h = islProfile(o, lx / w, lz / w);
+    if (h > 0) t = Math.max(t, (ISL_RIM + h * o.H - y) / ISL_HZ[k]);
+  }
+  return t;
+}
+
+/**
+ * NATURE island colour: the shared painter, fed the TRUE elevation (the forest rule and
+ * the snow line are absolute, so an island and the mainland agree on them) and the slope
+ * the tree planter reads; the coast treatment comes from islShore()'s classification of
+ * this vertex's spoke. `v` = its slot in the buffers, `vi` = its number in the island.
+ */
+function islPaintN(o, v, vi) {
+  const ND = ISL_DL.length, k3 = v * 3, k4 = v * 4;
+  const k = vi ? ((vi - 1) / ISL_SPOKES) | 0 : -1, i = vi ? (vi - 1) % ISL_SPOKES : 0;
+  const x = islPosA[k3], y = islPosA[k3 + 1], z = islPosA[k3 + 2], t = o.tint;
+  const bw = SH_B[i], rkw = SH_R[i];
+  const sx = islNatA[k4 + 2], sz = islNatA[k4 + 3], ms = Math.sqrt(sx * sx + sz * sz);
+  let cr, cg, cb, bed = 0, snow = 0, rock, wood = 0;
+  let tone = 0.10 + 0.62 * SH_T[i];
+  if (k >= ND) {
+    // the foreshore: sand on a beach, shingle under a meadow, bare stone under a cliff
+    const m = 0.90 + 0.20 * natRot(x, z, 33, 0.94, -0.34, 89), dp = 1 - 0.45 * smoothstep(0, 12, -y);
+    cr = lerp(C_SH_SHINGLE.r, C_SH_SAND.r, bw) * m * dp; cg = lerp(C_SH_SHINGLE.g, C_SH_SAND.g, bw) * m * dp; cb = lerp(C_SH_SHINGLE.b, C_SH_SAND.b, bw) * m * dp;
+    rock = Math.max(rkw, (1 - bw) * 0.38);
+    bed = rkw * 0.3; snow = -(0.45 + 0.55 * bw) * (1 - rkw);
+  } else {
+    const a = (i / ISL_SPOKES) * Math.PI * 2, pn = vi ? ISL_DL[k] : 0;
+    const hr = islProfile(o, Math.cos(a) * pn, -Math.sin(a) * pn);
+    islGrad(o, Math.cos(a) * pn, -Math.sin(a) * pn);
+    const sl = Math.sqrt(_IG[0] * _IG[0] + _IG[1] * _IG[1]);     // == islSlopeAt() here
+    const band = smoothstep(0.84, 0.93, pn), veg = band * (1 - rkw);
+    // off the rock coasts the meadow drapes the shore bluff, so rock reads a gentler face
+    natGround(x, z, y, y - ISL_RIM + 0.5 + 6 * rkw * band, Math.max(sl, ms * 0.8) * (1 - 0.50 * veg), sx, sz, 0,
+      smoothstep(0.84, 1.0, hr) * 0.62, sl);
+    cr = NAT_G[0]; cg = NAT_G[1]; cb = NAT_G[2];
+    rock = Math.max(NAT_G[5], rkw * band); wood = NAT_G[6]; snow = NAT_G[4];
+    tone = lerp(NAT_G[7], tone, Math.max(band, 0.5));
+    bed = rock * (band * rkw * (0.15 + 0.6 * SH_S[i]) + (1 - band) * 0.4);
+    const sw = bw * smoothstep(0.96, 1.0, pn);
     cr = lerp(cr, C_SH_SAND.r, sw); cg = lerp(cg, C_SH_SAND.g, sw); cb = lerp(cb, C_SH_SAND.b, sw);
+    snow = Math.min(snow, -sw);
   }
   islColA[k3] = cr * t; islColA[k3 + 1] = cg * t; islColA[k3 + 2] = cb * t;
-  // bedding: only on some rock coasts, a trace inland; snow as painted. The slope pair
-  // carries ISL_NOSMOOTH: the radial island mesh has no alternating diagonals to hide,
-  // and its facets are what make a sea cliff read as rock
-  islNatA[k4] = NAT_G[3] * (band * rkw * (0.10 + 0.55 * SH_S[i]) + (1 - band) * 0.40);
-  islNatA[k4 + 1] = NAT_G[4];
-  islNatA[k4 + 2] = 0; islNatA[k4 + 3] = ISL_NOSMOOTH;
+  islNatA[k4] = bed; islNatA[k4 + 1] = snow;
+  islMatA[k4] = Math.round(clamp01(rock) * 255); islMatA[k4 + 1] = Math.round(clamp01(wood) * 255);
+  islMatA[k4 + 2] = Math.round(clamp01(tone) * 255); islMatA[k4 + 3] = Math.round(clamp01(islHorizon(o, x, y, z)) * 255);
 }
 
 /**
@@ -970,6 +740,7 @@ function islCull() {
   }
   if (mask === _islMask) return;
   _islMask = mask;
+  if (NATURE) { for (let n = 0; n < ISL_N; n++) islMeshes[n].visible = (mask & (1 << n)) !== 0; return; }
   let w = 0;
   for (let n = 0; n < ISL_N; n++) {
     if (!(mask & (1 << n))) continue;
@@ -1108,6 +879,9 @@ function cldRecycle(i, fa, spread) {
   cldGeo.attributes.uv.needsUpdate = true;
 }
 
+// NATURE: filled in by clouds.js, which then draws the sky's clouds itself
+const cldSky = { on: false, n: 0, x: null, y: null, z: null, w: null, a: null };
+
 /** Rebuild every cloud quad as a Y-axis billboard, written far→near. */
 function cldDraw(dt) {
   const p = G.player.root.position;
@@ -1128,6 +902,7 @@ function cldDraw(dt) {
     const ex = cldX[i] - cx, ey = cldY[i] - cy, ez = cldZ[i] - cz;
     cldDist[i] = Math.sqrt(ex * ex + ey * ey + ez * ez);
   }
+  if (cldSky.on) return;                         // (moved and recycled all the same: that draws random numbers)
   // insertion sort on a near-sorted array: back-to-front, so the puffs blend right
   for (let k = 1; k < CLD_N; k++) {
     const v = cldOrd[k], d = cldDist[v];
@@ -1210,9 +985,9 @@ registerSystem('world', 30, (dt, t, rdt) => {
       }
     }
   }
+  if (NATURE) islPaintStep(420);
   islCull();
   cldDraw(dt);
-  if (NATURE) cldShade();
 }, { always: true });
 
 // ── seed the world before frame 1: headless renders ~one frame, and no run should
@@ -1244,9 +1019,13 @@ registerSystem('world', 30, (dt, t, rdt) => {
   for (let i = 0; i < CLD_N; i++) cldRecycle(i, fa0, true);
   applyTod(TOD_PIN ? TOD_FIXED : 0);
   _todLast = TOD_PIN ? TOD_FIXED : 0;
+  if (NATURE) {
+    islPaintStep(1e9);
+    // the first draw sends every buffer whole: what is queued so far would go up twice
+    for (const k in islGeo.attributes) islGeo.attributes[k].clearUpdateRanges();
+  }
   islCull();
   cldDraw(0);
-  if (NATURE) cldShade();
 }
 
 export {
@@ -1261,13 +1040,14 @@ export {
   ISL_SPAWN1,
   ISL_VIS,
   C_NAT_SUNROCK,
-  NAT_G,
   TOD_KEYS,
   TOD_PERIOD,
   applyTod,
   cldDist,
   cldDraw,
+  cldMat,
   cldRecycle,
+  cldSky,
   cldW,
   cldX,
   cldY,
@@ -1277,12 +1057,15 @@ export {
   isl,
   islBuild,
   islCull,
+  islGen,
+  islHorizon,
   islMat,
+  islMeshes,
+  islPaintStep,
   islRecycle,
   islRenderedY,
   islSlopeAt,
   islandHeightAt,
   islands,
-  natGround,
   todReset,
 };

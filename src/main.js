@@ -7,6 +7,7 @@ import './core/geometry.js';
 import './world/nature.js';
 import './render/renderer.js';
 import './render/sky.js';
+import './world/haze.js';
 import './world/ocean.js';
 import './world/groundShadow.js';
 import './entities/su57/shared.js';
@@ -23,11 +24,22 @@ import './camera/camera.js';
 import './cockpit/factory.js';
 import './cockpit/pass.js';
 import './render/lensFlare.js';
+import './world/landArt.js';
+import './world/land.js';
 import './world/world.js';
 import './world/terrain.js';
+import './world/shore.js';
+import './world/seaArt.js';
+import './world/waves.js';
+import './world/cloudArt.js';
+import './world/clouds.js';
 import './world/rivers.js';
 import './world/carrier.js';
+import './world/shipArt.js';
+import './world/ship.js';
+import './world/treeArt.js';
 import './world/trees.js';
+import './world/treeShadows.js';
 import './world/birds.js';
 import './enemies/enemies.js';
 import './enemies/waves.js';
@@ -39,6 +51,8 @@ import './combat/enemyWeapons.js';
 import './combat/countermeasures.js';
 import './combat/collisions.js';
 import './fx/effects.js';
+import './fx/soot.js';
+import './fx/crash.js';
 import './audio/sfx.js';
 import './ui/hud.js';
 import './ui/radar.js';
@@ -93,12 +107,16 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   22   mpremote       other jets replayed, spectator cam (MULTIPLAYER, mp/match.js)
 //   25   launch         carrier catapult                  (CARRIER)
 //   30   world          day→dusk grade, clouds, islands   (WORLD)
+//   30.5 clouds         which clouds stand where, shades  (CLOUDS, nature layer)
 //   31   sky            dome + sun ride the camera        (SKY & LIGHTING)
-//   32   ocean          swell, normals, whitecaps         (OCEAN)
+//   32   ocean          swell, normals, whitecaps         (OCEAN; WAVES with nature on)
+//   32.5 ship           deck shadows, where she lies      (SHIP, nature layer)
 //   33   groundshadow   the jet's blob shadow             (GROUND SHADOW)
 //   34   terrain        proximity, PULL UP, low-alt bonus (TERRAIN)
+//   34.5 shore          height map of the land for the sea (SHORE, nature layer)
 //   35   rivers         canyon water sheet refill + flow  (RIVERS, nature layer)
 //   36   trees          forest buckets refill + grow-in   (FORESTS, nature layer)
+//   36.5 treeShadows    the trees' shadow map, when due   (TREE SHADOWS, nature layer)
 //   38   birds          start-screen gulls: fade, clock   (BIRDS, nature layer)
 //   40   enemies        bandit AI + wave machine          (ENEMIES)
 //   45   boss           bomber AI + turrets               (BOSS)
@@ -110,6 +128,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   70   collisions     every hit test in the game        (COLLISIONS)
 //   80   effects        particles, explosions, trails     (EFFECTS/FX)
 //   81   vapor          wingtip vapour ribbon             (EFFECTS/FX)
+//   82   crash          hurt jets smoke, wrecks fall, fires burn (CRASH, nature layer)
 //   85   audio          engine pitch, lock beep rate      (AUDIO/SFX)
 //   86   mpsend         our jet's state to the arena      (MULTIPLAYER, mp/match.js)
 //   ── the POST-CAMERA band. Everything here needs THIS frame's lens: a billboard
@@ -117,6 +136,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   90   camera         chase pose + FOV                  (CAMERA)
 //   90.5 launchcam      catapult / menu camera            (CARRIER)
 //   91   camshake       lens rattle on top of the pose    (EFFECTS/FX)
+//   91.2 soot           smoke and fire: move, sort, draw  (SOOT, nature layer)
 //   91.5 flare          sun lens flare                    (ATMOSPHERE)
 //   92   enemybars      billboarded health bars           (ENEMIES)
 //   95   hud            HUD, radar, warnings              (HUD)
@@ -128,7 +148,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   99.5 telemetry      session stats to the dashboard    (TELEMETRY)
 //   99.9 naturewarm     one-frame shader warm-up at boot  (NATURE, world/natureWarm.js)
 //
-// The nature layer (35/36/38/99.9) is registered only when NATURE is on (?nature=0 leaves
+// The nature layer (30.5/32.5/34.5/35/36/36.5/38/82/91.2/99.9) is registered only when NATURE is on (?nature=0 leaves
 // the table exactly as it was); every multiplayer system returns on its first line
 // unless a lobby or match is open.
 //

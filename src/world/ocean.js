@@ -5,7 +5,8 @@ import { G, registerSystem } from '../core/boot.js';
 import { clamp01, lerp } from '../core/math.js';
 import { camera, renderer, scene } from '../render/renderer.js';
 import { SUN_DIR, sunLight } from '../render/sky.js';
-import { NATURE, natQuiet } from './nature.js';
+import { NATURE } from './nature.js';
+import { HAZE_U } from './haze.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: OCEAN
@@ -159,87 +160,64 @@ const sea = new THREE.Mesh(seaGeo, new THREE.MeshStandardMaterial({
 sea.frustumCulled = false;
 scene.add(sea);
 
-// ── SHORE (NATURE only): surf and shallows where the sea meets land ──
-// The classic sea knows nothing about the coast, so a beach or a cliff foot met deep
-// navy water along a hard line. Here the sea's own material reads a LAND MASK — one
-// byte per 12-unit world cell, 1 = mainland or island — through a 256² toroidal
-// window (world cell ix,iz lives in texel ix&255, iz&255, so RepeatWrapping does the
-// addressing and nothing ever scrolls). Its mip chain is the distance falloff for
-// free: the sharp level hugs the coastline, a blurred level is "near the coast" and a
-// very blurred one is the shelf. The window is FILLED by rivers.js (it loads after the
-// terrain and the islands it samples; see its SHORE section) and only re-uploaded when
-// cells change. Visual only: nothing here moves a vertex or feeds a height query, and
-// with ?nature=0 none of it exists — the sea's material is the classic one, untouched.
-const SHORE_N = 256, SHORE_S = 12;
-const SHORE_FADE0 = 1000, SHORE_FADE1 = 1380;    // fades out well inside the ±1536 window
-const seaShore = NATURE ? natQuiet(() => {
-  const data = new Uint8Array(SHORE_N * SHORE_N);
-  const tex = new THREE.DataTexture(data, SHORE_N, SHORE_N, THREE.RedFormat, THREE.UnsignedByteType);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.colorSpace = THREE.NoColorSpace;
-  const U = {
-    seaShore: { value: tex }, seaShoreC: { value: new THREE.Vector2() }, seaShoreT: { value: 0 },
-    seaShoreLit: { value: C_SEA_LIT }, seaShoreCap: { value: C_SEA_CAP },
+// ── WHERE THE SEA MEETS LAND (NATURE only) ──
+// The nature layer draws the sea itself (waves.js) from the same swell, seaHeight(). What
+// it shares with everything flat that lies on the water is here: the height map of the
+// drawn land (shore.js renders it from above; 4-unit texels, and its mips say how near the
+// coast is), and how the swell dies away over it, so that a waterline lies still on its
+// beach and only laps up and down.
+// Visual only: seaHeight() below is unchanged. With ?nature=0 none of this exists.
+const GROUND_R = 2176;                           // the map's half-width: the terrain's own reach
+const seaShore = NATURE ? (() => {
+  const U = { seaGround: { value: null }, seaGC: { value: new THREE.Vector2(1e6, 1e6) }, seaT: { value: 0 },
+    // the carrier: where it lies, its heading's cosine and sine, and whether it is there (ship.js)
+    uShip: { value: new THREE.Vector4(0, 0, 1, 0) }, uShipOn: { value: 0 } };
+  const PARS = `
+  uniform sampler2D seaGround;
+  uniform vec2 seaGC;
+  uniform float seaT;
+  uniform vec4 uShip;
+  uniform float uShipOn;
+  /* a direction in the ship's own axes (x starboard, y aft), and back */
+  vec2 shipTo( vec2 v ) { return vec2( v.x * uShip.z - v.y * uShip.w, v.x * uShip.w + v.y * uShip.z ); }
+  vec2 shipFrom( vec2 v ) { return vec2( v.x * uShip.z + v.y * uShip.w, v.y * uShip.z - v.x * uShip.w ); }
+  /* how much of the swell is left at w: beside the ship it lies lower, or it would bare her keel */
+  float seaSwell( vec2 w ) { vec2 q = max( abs( shipTo( w - uShip.xy ) ) - vec2( 20.0, 125.0 ), 0.0 ); return 1.0 - 0.66 * uShipOn * exp( -dot( q, q ) / 9000.0 ); }
+  float seaLap( vec2 w ) { return 0.30 * sin( seaT * 0.62 + w.x * 0.013 - w.y * 0.009 ); }
+  vec2 seaUV( vec2 w ) { return ( w - seaGC ) / ${(GROUND_R * 2).toFixed(1)} + 0.5; }
+  float seaIn( vec2 w ) { vec2 e = abs( w - seaGC ); return 1.0 - smoothstep( ${(GROUND_R * 0.80).toFixed(1)}, ${(GROUND_R * 0.95).toFixed(1)}, max( e.x, e.y ) ); }
+  /* how much the swell is laid flat at w, r units from the middle of the sea: how much
+     land is about, over an area no smaller than that ring's own cells (a coarse far cell
+     must not carry the swell of its open end over a beach) */
+  float seaCalm( vec2 w, float r ) {
+    float l = clamp( log2( max( r * 0.10, 46.0 ) / 4.25 ), 3.0, 8.0 );
+    return smoothstep( 0.0, 0.26, textureLod( seaGround, seaUV( w ), l ).g ) * seaIn( w );
+  }`;
+  /**
+   * Make something flat that lies on seaHeight() (a wake, the jet's shadow) lie on the
+   * DRAWN surface instead: the swell as it calms near land, and with `land` the ground
+   * itself wherever that is higher. `lift` = how far above it floats.
+   */
+  const ride = (mat, lift, land) => {
+    mat.customProgramCacheKey = () => 'vs-ride' + lift + land;
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, HAZE_U, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>${PARS}`)
+        .replace('#include <project_vertex>', `vec4 rW = modelMatrix * vec4( transformed, 1.0 );
+  float rC = seaCalm( rW.xz, length( rW.xz - seaGC ) );
+  if ( rW.y < 10.0 ) rW.y = ( rW.y - ${lift.toFixed(2)} ) * seaSwell( rW.xz ) + ${lift.toFixed(2)};   // (higher up it lies on the flight deck)
+  rW.y = mix( rW.y, ( rW.y - ${lift.toFixed(2)} ) * 0.06 + seaLap( rW.xz ) + ${lift.toFixed(2)}, rC );
+  ${land ? `rW.y = mix( rW.y, max( rC * ( seaLap( rW.xz ) + ${lift.toFixed(2)} ), textureLod( seaGround, seaUV( rW.xz ), 0.0 ).r + ${lift.toFixed(2)} ), step( 0.02, rC ) * step( 0.5, seaIn( rW.xz ) ) );` : ''}
+  vec4 mvPosition = viewMatrix * rW;
+  gl_Position = projectionMatrix * mvPosition;
+  // (its depth is pulled toward the eye: between two of its corners the water may stand
+  //  higher than the strip, and would cut a dark hole in it)
+  { vec4 rN = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - min( ${land ? '2.5' : '7.0'} / max( length( mvPosition.xyz ), 1.0 ), 0.5 ) ), 1.0 ); gl_Position.z = rN.z / rN.w * gl_Position.w; }`);
+    };
   };
-  const m = sea.material;
-  m.customProgramCacheKey = () => 'vs-sea-shore';
-  m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, U);
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSeaW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSeaW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-  uniform sampler2D seaShore;
-  uniform vec2 seaShoreC;
-  uniform float seaShoreT;
-  uniform vec3 seaShoreLit, seaShoreCap;
-  varying vec3 vSeaW;`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-  {
-    vec2 shUV = ( vSeaW.xz / ${SHORE_S.toFixed(1)} + 0.5 ) / ${SHORE_N.toFixed(1)};
-    // never sharper than the screen can show (the auto LOD), so a far coast does not
-    // alias into a dotted line; the fixed floors are the three distance scales
-    float shA = log2( max( max( fwidth( shUV.x ), fwidth( shUV.y ) ) * ${SHORE_N.toFixed(1)}, 1e-4 ) );
-    float sh0 = textureLod( seaShore, shUV, max( shA, 0.0 ) ).r;    // ~12 u: the coastline
-    float sh1 = textureLod( seaShore, shUV, max( shA, 1.7 ) ).r;    // ~40 u: the surf zone
-    float sh2 = textureLod( seaShore, shUV, max( shA, 3.4 ) ).r;    // ~130 u: the shelf
-    float shF = 1.0 - smoothstep( ${SHORE_FADE0.toFixed(1)}, ${SHORE_FADE1.toFixed(1)}, length( vSeaW.xz - seaShoreC ) );
-    // the ripple sheet breaks the foam up, and moves with the water; a much larger
-    // sample of it makes some stretches of coast break harder than others
-    vec3 shN = texture2D( normalMap, vNormalMapUv * 0.37 ).xyz;
-    float shR = shN.x + shN.y - 1.0;
-    // the swell's crests (+8.6) surface through low coastal land (the rim sits at +4/+5)
-    // as hard-edged facet-shaped pools; well inside the land mask the sea simply is
-    // not drawn, so the land under it shows and the waterline stays at the coast
-    if ( sh0 + shR * 0.12 > 0.84 && shF > 0.0 ) discard;
-    vec3 shNb = texture2D( normalMap, vNormalMapUv * 0.061 + 0.31 ).xyz;
-    float shB = smoothstep( -0.10, 0.22, shNb.x - shNb.y );
-    // SHALLOWS: lit turquoise over the shelf, strongest against the land, keyed off the
-    // graded sea colour so dusk greys it with the rest of the water
-    float shal = ( smoothstep( 0.01, 0.42, sh2 ) * 0.62 + smoothstep( 0.04, 0.5, sh1 ) * 0.38 ) * shF;
-    vec3 shC = seaShoreLit * vec3( 1.25, 2.5, 1.9 ) + vec3( 0.0, 0.035, 0.03 );
-    diffuseColor.rgb = mix( diffuseColor.rgb, shC, shal * 0.72 );
-    // SURF: a broken white band against the coast, and swash lines rolling in toward it
-    // (iso-lines of the blurred mask run parallel to the shore, so a phase on it moves
-    // shoreward); both ride the swell — brighter on the crests, which is where it breaks
-    float crest = clamp( vSeaW.y * 0.11 + 0.55, 0.0, 1.0 );
-    float band = smoothstep( 0.08, 0.40, sh0 + sh1 * 0.55 + shR * 0.34 );
-    // over the land mask itself the sea is a crest washing up a low beach: a thin film
-    // of swash, not a solid white slab
-    band *= 1.0 - 0.6 * smoothstep( 0.72, 0.97, sh1 );
-    float sw = sin( sh1 * 24.0 - seaShoreT * 1.25 + shR * 2.6 );
-    float swash = smoothstep( 0.5, 0.95, sw ) * smoothstep( 0.03, 0.16, sh1 ) * ( 1.0 - smoothstep( 0.45, 0.75, sh1 ) )
-                * smoothstep( -0.15, 0.35, shR + shB * 0.5 - 0.25 );
-    float surf = clamp( band * ( 0.45 + 0.35 * crest + 0.20 * shB ) + swash * ( 0.25 + 0.35 * crest ) * ( 0.4 + 0.6 * shB ), 0.0, 1.0 ) * shF;
-    diffuseColor.rgb = mix( diffuseColor.rgb, seaShoreCap, surf * 0.78 );
-  }`);
-  };
-  return { N: SHORE_N, S: SHORE_S, data, tex, U };
-}, 0x53484f52) : null;
+  // `step` is set by waves.js once it draws the sea: the loop below then has nothing to do
+  return { U, PARS, R: GROUND_R, ride, step: null };
+})() : null;
 
 // four crossed swells + a short chop that fades out with distance (cheap LOD, and
 // it stops the coarse outer rings from aliasing the chop into noise).
@@ -267,6 +245,7 @@ function seaHeight(x, z, t) {
 }
 
 registerSystem('ocean', 32, (dt, t) => {
+  if (seaShore) { seaShore.U.seaT.value = t; if (seaShore.step) { seaShore.step(t); return; } }
   const p = G.player ? G.player.root.position : camera.position;
   sea.position.set(p.x, 0, p.z);
   const pa = seaPos.array, na = seaNor.array, ca = seaCol.array;
@@ -326,13 +305,14 @@ registerSystem('ocean', 32, (dt, t) => {
   }
   seaPos.needsUpdate = true; seaNor.needsUpdate = true;
   seaCol.needsUpdate = true;                 // uv is static now — see the build block
-  if (seaShore) { seaShore.U.seaShoreT.value = t; seaShore.U.seaShoreC.value.set(px, pz); }
 }, { always: true });
 
 export {
   C_SEA_CAP,
   C_SEA_DEEP,
   C_SEA_LIT,
+  SEA_A,
+  SEA_F,
   SEA_GLINT,
   sea,
   seaHeight,

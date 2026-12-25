@@ -30,7 +30,7 @@ provide({
 const AX_MASTER = 0.85;
 // per-name minimum spacing: the cannon would otherwise stack 13 voices/s into a
 // crackle, and a stream landing on a jet fires 'hit' just as often
-const AX_MIN = { gun: 0.055, egun: 0.062, hit: 0.05, explosion: 0.035, lock: 0.05 };
+const AX_MIN = { gun: 0.055, egun: 0.062, hit: 0.05, explosion: 0.035, lock: 0.05, crash: 0.09 };
 
 let _axCtx = null, _axMaster = null, _axSfx = null, _axGunBus = null, _axHitBus = null;
 let _axNoise = null, _axEngA = null, _axEngB = null, _axEngLP = null, _axEngG = null;
@@ -205,6 +205,9 @@ var SFX = {
         case 'explosion':
           axSweep(0.75, 0.50, 'lowpass', 1200, 90, 1.0);
           axTone('sine', 112, 30, 0.50, 0.34); break;
+        case 'crash':                      // a jet going in, somewhere below: all thud, no crack
+          axSweep(1.50, 0.55, 'lowpass', 520, 45, 0.8);
+          axTone('sine', 74, 24, 1.05, 0.36); break;
         case 'missile':                    // the whoosh, over the motor lighting
           axSweep(0.55, 0.26, 'bandpass', 380, 2600, 0.8);
           axTone('sawtooth', 185, 88, 0.45, 0.075); break;

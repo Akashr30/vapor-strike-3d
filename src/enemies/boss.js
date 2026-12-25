@@ -497,7 +497,7 @@ function spawnBoss(wave) {
       dying: false, dieT: 0, blastI: 0, vy: 0, spin: 0, det: 0,
       // FX.smokeTrail reads its emitter config straight off the object
       pos: new THREE.Vector3(), prev: new THREE.Vector3(),
-      trailAcc: 0, trailRate: 46, trailSize: 5.0, trailHot: 0.8,
+      trailAcc: 0, trailRate: 46, trailSize: 5.0, trailHot: 0.8, burn: true, fresh: true,
     };
   }
 
@@ -565,6 +565,7 @@ function detachChunk(mesh, vx, vy, vz, spin, smoke) {
   c.sx = rand(-spin, spin); c.sy = rand(-spin, spin); c.sz = rand(-spin, spin);
   // step 5's smokeTrail contract, straight off the object
   c.trailAcc = 0; c.trailRate = smoke ? 30 : 0; c.trailSize = smoke || 1; c.trailHot = 0.35;
+  c.burn = c.fresh = true; c.down = false;         // (read by fx/crash.js)
   bossChunks.push(c);
 }
 
@@ -851,6 +852,7 @@ if (DEV_BOSS) (function seedBoss() {
 export {
   BOSS_BONUS,
   BOSS_DIE_T,
+  BOSS_K,
   BOSS_SPAWN_DIST,
   BOSS_STANDOFF,
   BOSS_TURN,

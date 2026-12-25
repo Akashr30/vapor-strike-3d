@@ -1,7 +1,7 @@
 // VAPOR STRIKE — src/fx/effects.js
 
 import * as THREE from 'three';
-import { provide } from '../core/late.js';
+import { late, provide } from '../core/late.js';
 import { G, QS, SYSTEMS, registerSystem } from '../core/boot.js';
 import { clamp01, damp, rand, smoothstep } from '../core/math.js';
 import { camera, renderer, scene } from '../render/renderer.js';
@@ -136,10 +136,13 @@ let _fxLightI = 0;
 scene.add(fxLight);
 
 let _fxDt = 1 / 60, _shake = 0;
+// NATURE: soot.js draws the fire and the smoke. The classic puffs are still counted out (every
+// one of them takes numbers from the game's random stream), they are just not born.
+let _mute = false;
 
 /** 20 plain numbers, on purpose: a spawn must not allocate an options object. */
 function emit(P, x, y, z, vx, vy, vz, ttl, s0, s1, r0, g0, b0, a0, r1, g1, b1, a1, drag, grav) {
-  if (P.n >= P.max) return;                  // full: drop it, never grow the buffer
+  if (P.n >= P.max || _mute) return;         // full: drop it, never grow the buffer
   const i = P.n++, k3 = i * 3, k4 = i * 4, k8 = i * 8, k2 = i * 2;
   P.pos[k3] = x; P.pos[k3 + 1] = y; P.pos[k3 + 2] = z;
   P.vel[k3] = vx; P.vel[k3 + 1] = vy; P.vel[k3 + 2] = vz;
@@ -446,6 +449,7 @@ const FX = {
     emit(fxFire, x, y, z, 0, 0, 0, 0.13, 4.0 * s, 13 * s,
       1, 0.96, 0.86, 0.58, 1, 0.68, 0.30, 0, 3, 0);
     const nBall = Math.round(18 * s), nSpark = Math.round(13 * s), nSmoke = Math.round(13 * s);
+    if (late.burst) { late.burst(x, y, z, s, water); _mute = true; }
     for (let i = 0; i < nBall; i++) {
       const a = Math.random() * Math.PI * 2, b = Math.acos(rand(-1, 1)), v = rand(8, 26) * s;
       const sv = Math.sin(b), dx = Math.cos(a) * sv, dy = Math.cos(b), dz = Math.sin(a) * sv;
@@ -459,6 +463,7 @@ const FX = {
         water ? 0.34 : 0.75, water ? 0.46 : 0.16, water ? 0.54 : 0.03, 0,
         2.4, -2);
     }
+    _mute = false;
     for (let i = 0; i < nSpark; i++) {
       const a = Math.random() * Math.PI * 2, b = Math.acos(rand(-1, 1)), v = rand(22, 52) * s;
       const sv = Math.sin(b);
@@ -468,6 +473,7 @@ const FX = {
         1, water ? 1 : 0.92, water ? 1 : 0.62, 1, 1, water ? 0.9 : 0.36, water ? 1 : 0.10, 0,
         1.1, 24);
     }
+    _mute = !!late.burst;
     for (let i = 0; i < nSmoke; i++) {
       const a = Math.random() * Math.PI * 2, v = rand(4, 14) * s;
       // sooty and DARK: a pale cloud in front of an additive fireball just mutes it.
@@ -481,6 +487,7 @@ const FX = {
         water ? 0.62 : 0.10, water ? 0.68 : 0.10, water ? 0.74 : 0.11, 0,
         1.7, water ? 7 : -1.2);
     }
+    _mute = false;
     // …and the light: intensity only, so no shader in the scene recompiles.
     // decay 2 means candela / r², so this is ~2.4 at 25 units for a missile hit.
     _fxLightI = Math.max(_fxLightI, 1500 * s * s);
@@ -538,6 +545,7 @@ const FX = {
 
   /** Wipe every effect. Step 9's restart must not inherit the last run's smoke. */
   clear() {
+    if (late.crashClear) late.crashClear();
     vapClear();                                // …or the last run's vapour, which
     fxFire.n = 0; fxSmoke.n = 0;               // would streak across a teleport
     fxFire.geo.setDrawRange(0, 0); fxSmoke.geo.setDrawRange(0, 0);
@@ -552,15 +560,18 @@ const FX = {
    * §6 — emit a trail for a moving object. Config rides ON the object so one
    * implementation serves missiles now and enemy missiles / debris later:
    *   o.pos (required), o.prev (optional, spaces puffs along the segment),
-   *   o.trailAcc, o.trailRate (puffs/sec), o.trailSize, o.trailHot (0..1 flame).
+   *   o.trailAcc, o.trailRate (puffs/sec), o.trailSize, o.trailHot (0..1 flame),
+   *   o.burn (NATURE: it is on fire, not a rocket: thick black smoke instead).
    */
   smokeTrail(o) {
+    if (o.burn && late.burnTrail) late.burnTrail(o);
     const rate = o.trailRate || 40, sc = o.trailSize || 1;
     o.trailAcc = (o.trailAcc || 0) + _fxDt * rate;
     let n = Math.floor(o.trailAcc);
     if (n <= 0) return;
     o.trailAcc -= n;
     if (n > 6) n = 6;                        // a frame spike must not stall on emits
+    _mute = !!(o.burn && late.burnTrail);    // (that was its smoke, just now)
     const p = o.pos, q = o.prev || o.pos;
     for (let i = 1; i <= n; i++) {
       const f = i / n;
@@ -575,6 +586,7 @@ const FX = {
       if (o.trailHot) emit(fxFire, x, y, z, 0, 0, 0, 0.13,
         1.5 * sc * o.trailHot, 0.25 * sc, 1, 0.84, 0.46, 0.9, 1, 0.36, 0.08, 0, 0, 0);
     }
+    _mute = false;
   },
 
   /** Advance every pool. Exposed so the dev seeder can age FX before frame 1. */

@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
-import { renderer, scene } from '../render/renderer.js';
+import { camera, renderer, scene } from '../render/renderer.js';
 import { NATURE, natQuiet } from './nature.js';
 
 // ══════════════════════════════════════════════════════════════
@@ -31,6 +31,11 @@ import { NATURE, natQuiet } from './nature.js';
 //    (zero scale), and drawn through a 1×1 scissor in case a shader ignores its
 //    matrices; an empty draw range or instance count is lifted to one primitive for
 //    that draw only and put back straight after.
+// Before that frame every program is handed to the driver at once (renderer.compile): it
+// builds them side by side while the rest of the game starts, and the frame then only waits
+// for the slowest. Asked for one by one, as they are drawn, they add up to seconds on a
+// browser's very first visit.
+//
 // The stand-ins leave the scene after that one frame but stay referenced here, so the
 // look-alike materials are never disposed (that would release their programs).
 // With ?nature=0 this module creates, adds and registers nothing.
@@ -110,6 +115,9 @@ function warmBoot() {
     p.matrixAutoUpdate = false; p.matrixWorldAutoUpdate = false;
     p.onBeforeRender = warmBefore; p.onAfterRender = warmAfter;
   }
+  for (const p of WARM) scene.add(p);
+  renderer.compile(scene, camera);
+  for (const p of WARM) scene.remove(p);
   let phase = 0;
   registerSystem('naturewarm', 99.9, () => {
     if (phase > 1) return;
