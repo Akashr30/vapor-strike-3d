@@ -13068,6 +13068,13 @@ var E_RAM_R = 5.4;
 var E_BANK_MAX = 1.15;
 var E_SPAWN_GAP = 0.5;
 var E_BAR_FAR = 900;
+var EASY = [1, 1, 0.9, 0.75, 0.6, 0.42, 0.2];
+var easyOf = (n) => EASY[Math.max(1, n) - 1] || 0;
+var E_ROOM = 170;
+var E_REST = 6;
+var E_ORBIT = 120;
+var E_BREAK = 110;
+var E_SIDE = 260, E_AHEAD = 110;
 var BAR_W = 4.6, BAR_H = 0.5, BAR_Y = 5.4;
 var BAR_SC_MAX = 1.9;
 var BAR_NEAR = 620;
@@ -13083,6 +13090,7 @@ var wrecks = [];
 var _barR = new THREE37.Vector3(), _barU = new THREE37.Vector3(), _barF = new THREE37.Vector3();
 var _aimM = new THREE37.Matrix4(), _aimQ = new THREE37.Quaternion();
 var _UP = new THREE37.Vector3(0, 1, 0);
+var _runAt = -1e9;
 function faceQuat(from, to) {
   _aimM.lookAt(from, to, _UP);
   return _aimQ.setFromRotationMatrix(_aimM);
@@ -13244,23 +13252,32 @@ function spawnEnemy() {
   e.modeT = 0;
   e.passX = (Math.random() < 0.5 ? -1 : 1) * rand(40, 68);
   e.passY = rand(-16, 26);
-  const p = G.player;
+  const p = G.player, easy = easyOf(n);
   p.forward(_v13);
   _v22.set(-_v13.z, 0, _v13.x);
   if (_v22.lengthSq() < 1e-6) _v22.set(1, 0, 0);
   _v22.normalize();
-  e.root.position.copy(p.root.position).addScaledVector(_v13, rand(300, 520)).addScaledVector(_v22, rand(-230, 230));
+  const ahead = rand(300, 520), side = rand(-230, 230);
+  e.root.position.copy(p.root.position).addScaledVector(_v13, ahead + E_AHEAD * easy).addScaledVector(_v22, side);
   e.root.position.y = clamp(p.root.position.y + rand(-110, 150), 46, 560);
   e.model.rotation.set(0, 0, 0);
   e.model.position.set(0, 0, 0);
-  e.root.quaternion.copy(faceQuat(e.root.position, p.root.position));
+  _v32.copy(p.root.position).addScaledVector(_v22, (side < 0 ? -1 : 1) * E_SIDE * easy);
+  e.root.quaternion.copy(faceQuat(e.root.position, _v32));
   scene.add(e.root);
   G.enemies.push(e);
   addTarget(e);
   return e;
 }
+function runFree(easy, t) {
+  if (!easy) return true;
+  if (t - _runAt < E_REST * easy * easy) return false;
+  let n = 0;
+  for (let i = 0; i < G.enemies.length; i++) if (G.enemies[i].mode === "attack") n++;
+  return n < 1 + Math.floor((1 - easy) * 6);
+}
 function enemyStep(e, dt, t) {
-  const p = G.player, pp = p.root.position, s = e.seed;
+  const p = G.player, pp = p.root.position, s = e.seed, easy = easyOf(G.wave);
   e.modeT += dt;
   if (e.hitT > 0) e.hitT -= dt;
   const dist = _v13.copy(pp).sub(e.root.position).length();
@@ -13268,21 +13285,24 @@ function enemyStep(e, dt, t) {
   if (e.mode === "ingress") {
     const a = t * 0.34 + s;
     _v22.set(Math.cos(a), 0, Math.sin(a));
-    e.aim.copy(pp).addScaledVector(_v22, 72 + 38 * Math.sin(s * 3));
+    e.aim.copy(pp).addScaledVector(_v22, 72 + 38 * Math.sin(s * 3) + E_ORBIT * easy);
     e.aim.y = pp.y + 30 * Math.sin(t * 0.7 + s);
-    if (dist < 175 || e.modeT > 7) {
+    if ((dist < 175 + E_ORBIT * easy || e.modeT > 7) && runFree(easy, t)) {
       e.mode = "attack";
       e.modeT = 0;
+      _runAt = t;
     }
   } else if (e.mode === "attack") {
     e.aim.copy(pp).addScaledVector(p.vel, 0.3 * clamp01(dist / 220));
     _v22.set(-_v13.z, 0, _v13.x);
     if (_v22.lengthSq() > 1e-6) e.aim.addScaledVector(_v22.normalize(), e.passX);
     e.aim.y += e.passY;
-    if (dist < 90 || e.modeT > 3.4) {
+    if (dist < 90 + E_BREAK * easy || e.modeT > 3.4) {
       e.mode = "break";
       e.modeT = 0;
-      e.breakSide = Math.random() < 0.5 ? -1 : 1;
+      const r = Math.random(), own = e.passX < 0 ? -1 : 1;
+      e.breakSide = r < 0.5 ? -1 : 1;
+      if (r % 0.5 * 2 < easy) e.breakSide = own;
       e.breakUp = rand(-0.9, 1);
     }
   } else if (e.mode === "break") {
@@ -13310,6 +13330,15 @@ function enemyStep(e, dt, t) {
   e.aim.x += Math.sin(t * 0.9 + s) * wv;
   e.aim.y += Math.sin(t * 0.71 + s * 2.3) * 15;
   e.aim.z += Math.cos(t * 0.83 + s * 1.7) * wv;
+  if (easy && _v13.dot(_v32) > 0) {
+    _v4.copy(_v32).multiplyScalar(e.speed).sub(p.vel);
+    const tc = clamp(_v13.dot(_v4) / Math.max(_v4.lengthSq(), 1), 0, e.mode === "attack" ? 1.6 : 3);
+    _v4.multiplyScalar(-tc).add(_v13);
+    _v22.set(-_v13.z, 0, _v13.x);
+    if (_v22.lengthSq() > 1e-6) _v4.addScaledVector(_v22.normalize(), -0.2 * e.passX);
+    const miss = _v4.length(), room = E_ROOM * easy;
+    if (miss < room && miss > 1e-3) e.aim.addScaledVector(_v4, -3 * (room - miss) / miss);
+  }
   const y = e.root.position.y;
   e.aim.y = clamp(e.aim.y, y < 55 ? y + 60 : 55, 680);
   e.root.quaternion.rotateTowards(faceQuat(e.root.position, e.aim), e.turn * dt);

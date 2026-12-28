@@ -30,6 +30,20 @@ const E_RAM_R     = 5.4;    // tight sphere, used ONLY for ramming the player
 const E_BANK_MAX  = 1.15;
 const E_SPAWN_GAP = 0.5;    // seconds between arrivals — a wave trickles in
 const E_BAR_FAR   = 900;
+// HOW EASY A ROUND IS: 1 = they keep a proper distance and come in one after the other, 0 = all out.
+// Only guns, missiles, speed and numbers used to grow. The FLYING was all out from the first second:
+// round 1's bandits came straight at you, were on top of you after 2 seconds, circled 34 to 110 units
+// off and swept past inside 100 about nine times a minute. MEASURED now, round by round: 2, 3, 6, 11,
+// (the bomber), 19, 26, and from round 8 on 33, as it always was. They are no further away for it:
+// the nearest is about 165 to 190 units off in rounds 1 and 2 (it was 140 to 160). Every rule below is
+// `+ something * easy`, so at 0 it is exactly the old one, to the last random draw.
+const EASY = [1, 1, 0.9, 0.75, 0.6, 0.42, 0.2];      // rounds 1, 2, 3 …
+const easyOf = (n) => EASY[Math.max(1, n) - 1] || 0;
+const E_ROOM  = 170;        // one that comes at you passes no closer than this, if it can help it
+const E_REST  = 6;          // seconds from the start of one run at you to the start of the next
+const E_ORBIT = 120;        // how much further out they circle while they wait their turn
+const E_BREAK = 110;        // how much earlier a run ends
+const E_SIDE  = 260, E_AHEAD = 110;   // they arrive past your side, and from a little further off
 // 4.6, not 7.4: the wingspan is ~10 units, and the range scaler took a 7.4-unit bar to
 // 23.7 — 2.4× the width of the aircraft it labels, which made five flat rectangles the
 // most eye-catching thing in a dogfight.
@@ -62,6 +76,7 @@ const wrecks = [];          // killed jets still falling out of the sky
 const _barR = new THREE.Vector3(), _barU = new THREE.Vector3(), _barF = new THREE.Vector3();
 const _aimM = new THREE.Matrix4(), _aimQ = new THREE.Quaternion();
 const _UP = new THREE.Vector3(0, 1, 0);
+let _runAt = -1e9;          // when the last run at the player began
 
 // Object3D.lookAt() aims an object's +Z at the target — our nose is local −Z, so
 // using it would fly every enemy backwards. Matrix4.lookAt(eye, target) puts +Z
@@ -194,26 +209,37 @@ function spawnEnemy() {
   e.passX = (Math.random() < 0.5 ? -1 : 1) * rand(40, 68);
   e.passY = rand(-16, 26);
 
-  const p = G.player;
+  const p = G.player, easy = easyOf(n);
   p.forward(_v1);
   _v2.set(-_v1.z, 0, _v1.x);                    // right of the flight path, horizontal
   if (_v2.lengthSq() < 1e-6) _v2.set(1, 0, 0);
   _v2.normalize();
+  const ahead = rand(300, 520), side = rand(-230, 230);
   e.root.position.copy(p.root.position)
-    .addScaledVector(_v1, rand(300, 520))
-    .addScaledVector(_v2, rand(-230, 230));
+    .addScaledVector(_v1, ahead + E_AHEAD * easy)
+    .addScaledVector(_v2, side);
   e.root.position.y = clamp(p.root.position.y + rand(-110, 150), 46, 560);
   e.model.rotation.set(0, 0, 0); e.model.position.set(0, 0, 0);
-  e.root.quaternion.copy(faceQuat(e.root.position, p.root.position));
+  _v3.copy(p.root.position).addScaledVector(_v2, (side < 0 ? -1 : 1) * E_SIDE * easy);
+  e.root.quaternion.copy(faceQuat(e.root.position, _v3));
   scene.add(e.root);
   G.enemies.push(e);
   addTarget(e);
   return e;
 }
 
+/** May one more of them come in now? In the easy rounds they take turns, with a rest between. */
+function runFree(easy, t) {
+  if (!easy) return true;
+  if (t - _runAt < E_REST * easy * easy) return false;
+  let n = 0;
+  for (let i = 0; i < G.enemies.length; i++) if (G.enemies[i].mode === 'attack') n++;
+  return n < 1 + Math.floor((1 - easy) * 6);
+}
+
 // ── AI: pick an aim point per mode, then bend toward it at a limited turn rate ──
 function enemyStep(e, dt, t) {
-  const p = G.player, pp = p.root.position, s = e.seed;
+  const p = G.player, pp = p.root.position, s = e.seed, easy = easyOf(G.wave);
   e.modeT += dt;
   if (e.hitT > 0) e.hitT -= dt;
   const dist = _v1.copy(pp).sub(e.root.position).length();
@@ -224,11 +250,13 @@ function enemyStep(e, dt, t) {
     // bend, and two jets on different phases arrive from different sides
     const a = t * 0.34 + s;
     _v2.set(Math.cos(a), 0, Math.sin(a));
-    e.aim.copy(pp).addScaledVector(_v2, 72 + 38 * Math.sin(s * 3));
+    e.aim.copy(pp).addScaledVector(_v2, 72 + 38 * Math.sin(s * 3) + E_ORBIT * easy);
     e.aim.y = pp.y + 30 * Math.sin(t * 0.7 + s);
     // the timeout matters: a boosting player can out-run the whole wave, and
     // without it those jets would orbit forever instead of committing to a pass
-    if (dist < 175 || e.modeT > 7) { e.mode = 'attack'; e.modeT = 0; }
+    if ((dist < 175 + E_ORBIT * easy || e.modeT > 7) && runFree(easy, t)) {
+      e.mode = 'attack'; e.modeT = 0; _runAt = t;
+    }
   } else if (e.mode === 'attack') {
     // lead the player, but aim DOWN ONE SIDE by passX/passY: a gun pass that
     // whips by, not a kamikaze run into the player's hitbox
@@ -236,9 +264,11 @@ function enemyStep(e, dt, t) {
     _v2.set(-_v1.z, 0, _v1.x);
     if (_v2.lengthSq() > 1e-6) e.aim.addScaledVector(_v2.normalize(), e.passX);
     e.aim.y += e.passY;
-    if (dist < 90 || e.modeT > 3.4) {
+    if (dist < 90 + E_BREAK * easy || e.modeT > 3.4) {
       e.mode = 'break'; e.modeT = 0;
-      e.breakSide = Math.random() < 0.5 ? -1 : 1;
+      const r = Math.random(), own = e.passX < 0 ? -1 : 1;
+      e.breakSide = r < 0.5 ? -1 : 1;
+      if ((r % 0.5) * 2 < easy) e.breakSide = own;      // off to its own side, not across your nose
       e.breakUp = rand(-0.9, 1.0);
     }
   } else if (e.mode === 'break') {
@@ -269,6 +299,17 @@ function enemyStep(e, dt, t) {
   e.aim.x += Math.sin(t * 0.9 + s) * wv;
   e.aim.y += Math.sin(t * 0.71 + s * 2.3) * 15;
   e.aim.z += Math.cos(t * 0.83 + s * 1.7) * wv;
+  // ROOM: where will it be when it is nearest to you? Too near, and it bends away in good time. Only
+  // while it is coming at you: the one you are chasing flies on as ever, or you would never catch it.
+  if (easy && _v1.dot(_v3) > 0) {
+    _v4.copy(_v3).multiplyScalar(e.speed).sub(p.vel);                 // how it moves, seen from your seat
+    const tc = clamp(_v1.dot(_v4) / Math.max(_v4.lengthSq(), 1), 0, e.mode === 'attack' ? 1.6 : 3);
+    _v4.multiplyScalar(-tc).add(_v1);                                 // you, seen from it, at that moment
+    _v2.set(-_v1.z, 0, _v1.x);
+    if (_v2.lengthSq() > 1e-6) _v4.addScaledVector(_v2.normalize(), -0.2 * e.passX);   // dead on: its own side
+    const miss = _v4.length(), room = E_ROOM * easy;
+    if (miss < room && miss > 1e-3) e.aim.addScaledVector(_v4, -3 * (room - miss) / miss);
+  }
   // stay out of the water and out of the stratosphere
   const y = e.root.position.y;
   e.aim.y = clamp(e.aim.y, y < 55 ? y + 60 : 55, 680);
