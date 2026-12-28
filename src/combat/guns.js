@@ -360,7 +360,8 @@ registerSystem('guns', 57, (dt, t) => {
     return;
   }
   gunAssist(dt);                                       // before firing: fireRound leads off it
-  if (INPUT.keys.KeyX || _gunMouse || DEV_GUN) {
+  // safe on the catapult; a trigger still held when the pilot gets the jet fires from there
+  if (((INPUT.keys.KeyX || _gunMouse) && G.state === 'playing') || DEV_GUN) {
     _gunSpin = clamp01(_gunSpin + dt / GUN_WARM);
     _gunAcc += dt * lerp(GUN_RPS_0, GUN_RPS_1, _gunSpin);
     let k = 0;

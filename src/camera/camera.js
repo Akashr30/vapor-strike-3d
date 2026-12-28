@@ -52,11 +52,10 @@ const ckFrameEl = document.getElementById('ckFrame');
 
 addEventListener('keydown', (e) => {
   if (e.code !== 'KeyV' || e.repeat) return;
-  // Playing or paused only. Menu and death screen are framed chase shots. And NOT the
-  // catapult: the CARRIER section skips the launch on ANY key, so V there already means
-  // "skip" — taking it here too would make one press do two things. No toast either: the
-  // view change is its own feedback, and the HUD has one toast slot that would otherwise
-  // clobber gameplay messages like HEAVY BOMBER INBOUND.
+  // Playing or paused only. Menu and death screen are framed chase shots, and so is the
+  // catapult: the take-off has its own camera, so V would do nothing you could see. No
+  // toast: the view change is its own feedback, and the HUD has one toast slot that would
+  // otherwise clobber gameplay messages like HEAVY BOMBER INBOUND.
   if (G.state !== 'playing' && G.state !== 'paused') return;
   G.view = VIEWS[(VIEWS.indexOf(G.view) + 1) % VIEWS.length];
 });

@@ -168,7 +168,7 @@ function initCountermeasures(t) {
 registerSystem('countermeasures', 62, (dt, t) => {
   if (!_cmInit) initCountermeasures(t);
   const live = G.state === 'playing' || G.state === 'launch';
-  if (_wantFlare) { _wantFlare = false; if (live) dropFlares(); }
+  if (_wantFlare) { _wantFlare = false; if (G.state === 'playing') dropFlares(); }   // none on the catapult
   if (!live) {
     if (G.state !== 'paused') for (let i = 0; i < G.decoys.length; i++) G.decoys[i].alive = false;
     return;

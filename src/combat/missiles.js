@@ -213,7 +213,8 @@ function initMissiles(t) {
 registerSystem('missiles', 55, (dt, t) => {
   if (!_mslInit) initMissiles(t);
   if (G.missileCooldown > 0) G.missileCooldown = Math.max(0, G.missileCooldown - dt);
-  if (INPUT.keys.KeyF) fireMissile();                     // held = auto-fire on cooldown
+  // held = auto-fire on cooldown; safe on the catapult
+  if (INPUT.keys.KeyF && G.state === 'playing') fireMissile();
   for (let i = 0; i < G.missiles.length; i++) {
     const m = G.missiles[i];
     if (m.alive) stepMissile(m, dt, t);

@@ -245,8 +245,8 @@ function screenClick() {
 screensEl.addEventListener('click', screenClick);
 
 // Esc pauses and resumes. Edge-triggered with e.repeat filtered; the flag is consumed at
-// order 98. Only a press made IN the fight (or on the pause card) counts: any key skips the
-// launch, Esc too, and that press must not pause the fight it opens. In a multiplayer match
+// order 98. Only a press made IN the fight (or on the pause card) counts: the take-off does not
+// pause, and an Esc from it must not pause the fight that follows. In a multiplayer match
 // Esc is mp/match.js's (twice = leave) and togglePause() does nothing.
 addEventListener('keydown', (e) => {
   if (e.code !== 'Escape' || (G.state !== 'playing' && G.state !== 'paused')) return;

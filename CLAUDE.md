@@ -140,6 +140,9 @@ build.mjs                 the bundler step
 - **New module?** Add it to `src/main.js`'s import list at the position it should load.
 - **Per-frame work** goes through `registerSystem(name, order, update)` using the order
   slots in `src/main.js`; never edit `animate()` to add a system.
+- **The take-off plays to its end** (carrier.js): no click and no flying key may cut it short, only ENTER does.
+  Its state is `'launch'`, which most systems treat as live, so whatever the pilot sets off (guns, missiles,
+  flares) must test `G.state === 'playing'`, or it goes off on the deck.
 - **Lockable things** (enemy jets, boss hardpoints) implement the one Targetable interface —
   that is why lock-on, radar and missiles need no special cases.
 - The title is **"VAPOR STRIKE"**. No film titles, film characters or studio names may appear

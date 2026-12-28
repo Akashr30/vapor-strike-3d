@@ -675,7 +675,7 @@ function catapultStart() {
   if (_catPhase !== 1) { cvPlaceUnder(); cvPark(); }   // a re-start: fresh deck, fresh jet
   _catPhase = 2; _catT = 0; _catFired = false; _catBeep = 0; _catSkip = false;
   _cvCamOn = false;
-  if (typeof late.HUD !== 'undefined' && late.HUD.toast) late.HUD.toast('ANY KEY TO SKIP');
+  if (typeof late.HUD !== 'undefined' && late.HUD.toast) late.HUD.toast('ENTER TO SKIP');
   return true;
 }
 
@@ -702,9 +702,12 @@ function cvPark() {
 }
 
 // A skip is a CUT, not a fast-forward. Edge-triggered here, consumed at order 25 —
-// the same shape as SPACE's lock and C's flares.
-addEventListener('keydown', (e) => { if (_catPhase === 2 && !e.repeat) _catSkip = true; });
-addEventListener('mousedown', () => { if (_catPhase === 2) _catSkip = true; });
+// the same shape as SPACE's lock and C's flares. ENTER and nothing else: it is the one key
+// no pilot touches. It used to be any key and any click, so the second half of a double-click
+// on the start screen, a pull of the trigger or a hand on the stick cut the take-off short.
+addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.repeat && _catPhase === 2) _catSkip = true;
+});
 
 let _cvSeed = QS.has('launch') || QS.has('flyby');
 

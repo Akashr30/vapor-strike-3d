@@ -9463,7 +9463,7 @@ function catapultStart() {
   _catBeep = 0;
   _catSkip = false;
   _cvCamOn = false;
-  if (typeof late.HUD !== "undefined" && late.HUD.toast) late.HUD.toast("ANY KEY TO SKIP");
+  if (typeof late.HUD !== "undefined" && late.HUD.toast) late.HUD.toast("ENTER TO SKIP");
   return true;
 }
 function cvRelease() {
@@ -9489,10 +9489,7 @@ function cvPark() {
   cvSnap();
 }
 addEventListener("keydown", (e) => {
-  if (_catPhase === 2 && !e.repeat) _catSkip = true;
-});
-addEventListener("mousedown", () => {
-  if (_catPhase === 2) _catSkip = true;
+  if (e.key === "Enter" && !e.repeat && _catPhase === 2) _catSkip = true;
 });
 var _cvSeed = QS.has("launch") || QS.has("flyby");
 registerSystem("launch", 25, (dt, t, rdt) => {
@@ -14747,7 +14744,7 @@ function initMissiles(t) {
 registerSystem("missiles", 55, (dt, t) => {
   if (!_mslInit) initMissiles(t);
   if (G.missileCooldown > 0) G.missileCooldown = Math.max(0, G.missileCooldown - dt);
-  if (INPUT.keys.KeyF) fireMissile();
+  if (INPUT.keys.KeyF && G.state === "playing") fireMissile();
   for (let i = 0; i < G.missiles.length; i++) {
     const m = G.missiles[i];
     if (m.alive) stepMissile(m, dt, t);
@@ -15162,7 +15159,7 @@ registerSystem("guns", 57, (dt, t) => {
     return;
   }
   gunAssist(dt);
-  if (INPUT.keys.KeyX || _gunMouse || DEV_GUN) {
+  if ((INPUT.keys.KeyX || _gunMouse) && G.state === "playing" || DEV_GUN) {
     _gunSpin = clamp01(_gunSpin + dt / GUN_WARM);
     _gunAcc += dt * lerp(GUN_RPS_0, GUN_RPS_1, _gunSpin);
     let k = 0;
@@ -16007,7 +16004,7 @@ registerSystem("countermeasures", 62, (dt, t) => {
   const live = G.state === "playing" || G.state === "launch";
   if (_wantFlare) {
     _wantFlare = false;
-    if (live) dropFlares();
+    if (G.state === "playing") dropFlares();
   }
   if (!live) {
     if (G.state !== "paused") for (let i = 0; i < G.decoys.length; i++) G.decoys[i].alive = false;
