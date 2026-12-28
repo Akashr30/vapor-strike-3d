@@ -6,7 +6,7 @@ import { camera, scene } from '../render/renderer.js';
 import { rimLight, skyMat, sunLight } from '../render/sky.js';
 import { NATURE, natQuiet } from './nature.js';
 import { HAZE_U, SKY_GLSL } from './haze.js';
-import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, SEA_A, SEA_F, sea, seaShore } from './ocean.js';
+import { C_OPEN_DEEP, C_OPEN_LIT, C_SEA_CAP, SEA_A, SEA_F, sea, seaShore } from './ocean.js';
 import { CLOUD_GLSL, NOISE_GLSL, SUN_U } from './land.js';
 import { CHOP_SLOPE, CHOP_T, SEA_TEX, WIND_SLOPE, WIND_T } from './seaArt.js';
 
@@ -64,7 +64,7 @@ if (NATURE && SEA_TEX.on) natQuiet(() => {
   const U = {
     ...seaShore.U, ...SUN_U, ...HAZE_U, uWind: SEA_TEX.uWind, uChopT: SEA_TEX.uChopT,
     uO: { value: LAYERS.map(() => new THREE.Vector2()) }, uMid0: { value: new THREE.Vector2() },
-    seaLit: { value: C_SEA_LIT }, seaDeep: { value: C_SEA_DEEP }, seaCap: { value: C_SEA_CAP },
+    openLit: { value: C_OPEN_LIT }, openDeep: { value: C_OPEN_DEEP }, seaCap: { value: C_SEA_CAP },
     uSunC: { value: new THREE.Color() }, uAmb: { value: new THREE.Color() }, uFogR: { value: new THREE.Vector2(500, 3400) },
     uSun: skyMat.uniforms.uSun, uHull: { value: [...planes(HULL), ...planes(DECK)] },
   };
@@ -107,7 +107,7 @@ ${seaShore.PARS}
 uniform sampler2D uWind, uChopT;
 uniform vec2 uO[5];
 uniform vec2 uMid0, uFogR;
-uniform vec3 seaLit, seaDeep, seaCap, uSunC, uAmb, uNatSun;
+uniform vec3 openLit, openDeep, seaCap, uSunC, uAmb, uNatSun;
 uniform vec3 uSun, uHull[ 18 ];
 ${NOISE_GLSL}${SKY_GLSL}${VARY}
 /* the carrier in a ray's way: how much of her is hit, and how the wall that is hit faces the
@@ -229,9 +229,12 @@ void main() {
   // ── the water's own colour: what light comes back up out of it, more through a thin crest
   float crest = clamp( 0.5 + 0.30 * k0 * ( a.z + b.z ), 0.0, 1.0 );
   vec2 sh = normalize( uNatSun.xz + vec2( 1e-5, 0.0 ) );
-  vec3 water = mix( seaDeep, seaLit, 0.43 + 0.10 * crest ) * clamp( 1.0 - 1.9 * dot( s, sh ), 0.40, 1.8 );
+  // (how much a wave's two sides differ: less under a low sun, whose light comes from all round;
+  //  water this light looked like crumpled cloth with more)
+  float tilt = 0.80 + 0.55 * smoothstep( 0.03, 0.24, uNatSun.y );
+  vec3 water = mix( openDeep, openLit, 0.43 + 0.10 * crest ) * clamp( 1.0 - tilt * dot( s, sh ), 0.40, 1.8 );
   float back = max( dot( -vh, sh ), 0.0 );
-  water += seaLit * vec3( 0.9, 1.25, 0.85 ) * ( crest * crest * ( 0.08 + 1.0 * back * back * back * sun ) * ( 1.0 - 0.7 * nv ) );
+  water += openLit * vec3( 0.33, 0.63, 0.48 ) * ( crest * crest * ( 0.08 + 1.0 * back * back * back * sun ) * ( 1.0 - 0.7 * nv ) );
   // ── foam: crests that break, torn into lace
   float lace = 0.5 * ( c.w + d.w );
   float brk = max( a.w, b.w ) * smoothstep( 0.10, 0.60, gust ) * ( 1.0 - calm );
@@ -247,7 +250,7 @@ void main() {
     float W = wash * mix( mix( 0.80, 0.22, smoothstep( 105.0, 150.0, l.y ) ), 1.50, smoothstep( 0.30, 0.68, big ) ), t = W + ( ( n1 - 0.48 ) * 0.95 + ( n2 - 0.45 ) * 0.60 ) * smoothstep( 0.05, 0.55, W );
     foam = max( foam * ( 1.0 - 0.8 * lane ), mix( smoothstep( 0.24, 0.95, t ) * ( 0.66 + 0.40 * n2 ), W * 0.66, clamp( px * 0.5 - 0.3, 0.0, 1.0 ) ) );
     // bubbles under the surface: the churned water is paler and greener
-    water = mix( water, seaLit * vec3( 1.5, 2.1, 1.7 ) + vec3( 0.010, 0.032, 0.030 ), 0.62 * max( lane * exp( -max( l.y - 130.0, 0.0 ) / 200.0 ), min( wash, 1.0 ) * 0.8 ) );
+    water = mix( water, openLit * vec3( 0.99, 1.22, 1.05 ), 0.62 * max( lane * exp( -max( l.y - 130.0, 0.0 ) / 200.0 ), min( wash, 1.0 ) * 0.8 ) );
   }
   // ── near land (2)
   if ( coast ) {
@@ -264,7 +267,7 @@ void main() {
     }
     dp = max( dp, 0.0 );
     // the body of the water: turquoise over a shelf, clear at the edge
-    vec3 shoal = seaLit * vec3( 1.25, 1.75, 1.18 ) + vec3( 0.004, 0.020, 0.012 );
+    vec3 shoal = openLit * vec3( 0.635, 0.985, 0.70 );
     water = mix( water, shoal, 0.90 * exp( -max( dp - 1.5, 0.0 ) * 0.115 ) );
     A = mix( 1.0 - exp( -dp * 0.34 ), 1.0, smoothstep( 7.0, 11.0, dp ) );
     // the land mirrored: march the reflected ray over the height map. Hills only: they are dark,

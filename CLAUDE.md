@@ -198,6 +198,9 @@ build.mjs                 the bundler step
     through `seaShore.ride(material, lift, land)` or waves cut holes in it. The bed deeper than
     12.5 units is never painted (land.js): keep the water opaque from 11 units down.
     Round the carrier the swell is lower (`seaSwell`), in waves.js and in `ride` alike.
+  - **Open water must stay lighter than a jet's shaded side** (`opD` / `opL` in world.js): that side is about 5 to 10
+    of 100 on screen, the water 17 to 25. It was as dark as the jets once, worst at dusk, and bandits vanished in it.
+    Shallows, wash and crests are shares of `opL` (else the shallows turn darker than the open sea at dusk).
   - **The classic sea, clouds and ship are still built** with nature on, then not drawn (their
     `Math.random` draws and state must stay the same): `cldMat.visible = false`, `cvMats.*.visible
     = false`. `cldDraw()` still moves and recycles the classic clouds; what is drawn (and what

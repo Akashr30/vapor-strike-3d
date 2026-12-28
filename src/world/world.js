@@ -6,7 +6,7 @@ import { G, QS, registerSystem } from '../core/boot.js';
 import { clamp01, lerp, rand, smoothstep } from '../core/math.js';
 import { camera, scene } from '../render/renderer.js';
 import { C_HORIZON, SUN_DIR, rimLight, skyMat, sunLight } from '../render/sky.js';
-import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, sea } from './ocean.js';
+import { C_OPEN_DEEP, C_OPEN_LIT, C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, sea } from './ocean.js';
 import { NATURE, natNoise, natQuiet } from './nature.js';
 import { C_SNOW, C_SNOW_DUSK, NAT_G, NAT_SNOW_U, SUN_HX, SUN_HZ, SUN_U, landMaterial, natGround, natRot } from './land.js';
 // names an earlier module needs at run time (see core/late.js)
@@ -64,17 +64,20 @@ const TOD_KEYS = [
   // so '#bfb49f' turned the whole world into smog: sky above the horizon sampled #938168
   // (brown), the far sea #6c6f6b (dead neutral), and distant islands washed to cream
   // meringue. hemiG is warm so steep terrain faces are not lit only by blue sky.
+  // opD / opL are the NATURE sea's open water. seaD / seaL came out as dark on screen (4 to 10
+  // of 100, looking down) as the shaded side of a bandit (5 to 10), so jets vanished in front
+  // of it. These land at about 17 to 25, toward grey at dusk: plain brightening went electric blue.
   { t: 0.00, sunE: 0.2507, sunI: 2.85, hemiI: 1.25, rimI: 0.85,
     fogNear: 520, fogFar: 3400, seaRough: 0.50,
     zen: '#0f3d78', mid: '#5f9ed6', hor: '#c6d3d8', haze: '#ffdcb0', sun: '#ffe1ae',
     sunC: '#ffdcae', hemiS: '#9cc0e8', hemiG: '#3a3428', rimC: '#9cc4ff',
-    seaD: '#071b2a', seaL: '#175a78', seaC: '#dceaef',
+    seaD: '#071b2a', seaL: '#175a78', seaC: '#dceaef', opD: '#0f2f45', opL: '#2a7c9c',
     cldT: '#ffffff', cldB: '#dbe6f2', islT: '#dfe6e4' },
   { t: 0.56, sunE: 0.1330, sunI: 2.50, hemiI: 1.20, rimI: 0.78,
     fogNear: 470, fogFar: 3150, seaRough: 0.46,
     zen: '#123a72', mid: '#5d8ec4', hor: '#c99a72', haze: '#ffc98a', sun: '#ffcf92',
     sunC: '#ffb877', hemiS: '#a8b6d4', hemiG: '#3a3428', rimC: '#a9b8ff',
-    seaD: '#08161f', seaL: '#255a6a', seaC: '#f2e2cc',
+    seaD: '#08161f', seaL: '#255a6a', seaC: '#f2e2cc', opD: '#243e4e', opL: '#54869a',
     cldT: '#ffe8c6', cldB: '#bb928c', islT: '#fff2e2' },
   // DUSK IS A FLOOR, NOT A NIGHT. The sun sits on the waterline here, so it contributes
   // almost nothing to up-facing surfaces (sin 2° ≈ 0.03) and the hemisphere fill plus
@@ -88,7 +91,7 @@ const TOD_KEYS = [
     fogNear: 420, fogFar: 2900, seaRough: 0.42,
     zen: '#101d4a', mid: '#42609b', hor: '#b0703f', haze: '#ff8a3c', sun: '#ff9a52',
     sunC: '#ff9560', hemiS: '#8290c2', hemiG: '#3b3428', rimC: '#8f9cff',
-    seaD: '#111f33', seaL: '#31567a', seaC: '#a8b6cc',
+    seaD: '#111f33', seaL: '#31567a', seaC: '#a8b6cc', opD: '#404c5a', opL: '#8a9aa8',
     cldT: '#9a92b4', cldB: '#544e6c', islT: '#bcc1da' },
 ].map((o) => ({
   t: o.t, sunE: o.sunE, sunI: o.sunI, hemiI: o.hemiI, rimI: o.rimI,
@@ -100,6 +103,7 @@ const TOD_KEYS = [
   hemiG: new THREE.Color(o.hemiG), rimC: new THREE.Color(o.rimC),
   seaD: new THREE.Color(o.seaD), seaL: new THREE.Color(o.seaL),
   seaC: new THREE.Color(o.seaC), islT: new THREE.Color(o.islT),
+  opD: new THREE.Color(o.opD), opL: new THREE.Color(o.opL),
 }));
 
 // the sun only ever changes ELEVATION; its compass bearing stays step 1's framing
@@ -148,6 +152,8 @@ function applyTod(v) {
   CLD_BOT.lerpColors(a.cldB, b.cldB, f);
   islMat.color.lerpColors(a.islT, b.islT, f);
   if (NATURE) {
+    C_OPEN_DEEP.lerpColors(a.opD, b.opD, f);
+    C_OPEN_LIT.lerpColors(a.opL, b.opL, f);
     NAT_SNOW_U.value.lerpColors(C_SNOW, C_SNOW_DUSK, smoothstep(0.35, 1.0, v));
     SUN_U.uCldK.value = 0.80 * smoothstep(0.045, 0.20, e);
   }

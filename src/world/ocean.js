@@ -21,6 +21,8 @@ const SEA_RINGS = 46, SEA_SPOKES = 72, SEA_R0 = 9.0, SEA_GROW = 1.135;
 const C_SEA_DEEP = new THREE.Color('#071b2a');
 const C_SEA_LIT  = new THREE.Color('#175a78');
 const C_SEA_CAP  = new THREE.Color('#dceaef');
+// NATURE: open water, lighter than that so a dark jet shows in front of it (applyTod grades the pair)
+const C_OPEN_DEEP = C_SEA_DEEP.clone(), C_OPEN_LIT = C_SEA_LIT.clone();
 
 // ripple normal map — the geometry can only carry the swell, so the fine chop
 // that makes the sun break into glitter lives here. UVs are recomputed from
@@ -319,6 +321,8 @@ registerSystem('ocean', 32, (dt, t) => {
 }, { always: true });
 
 export {
+  C_OPEN_DEEP,
+  C_OPEN_LIT,
   C_SEA_CAP,
   C_SEA_DEEP,
   C_SEA_LIT,
