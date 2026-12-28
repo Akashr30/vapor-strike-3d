@@ -3,7 +3,7 @@
 VAPOR STRIKE multiplayer bot — a stand-in pilot for testing (and practice).
 
     python3 tools/mp_bot.py                     # one bot on localhost:7777
-    python3 tools/mp_bot.py --name ICEMAN --host 10.0.0.5 --port 7777
+    python3 tools/mp_bot.py --name DUMMY --host 10.0.0.5 --port 7777
     python3 tools/mp_bot.py --count 2 --seconds 60 --quiet
     python3 tools/mp_bot.py --room BCDFG --host vapor-strike.pages.dev --secure
 
