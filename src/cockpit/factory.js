@@ -12,7 +12,7 @@ import * as THREE from 'three';
  *   drawPFD(ctx, w, h, d)   primary flight display      (left screen)
  *   drawTSD(ctx, w, h, d)   tactical situation display  (right screen)
  * d: bank, pitch (rad; bank > 0 = right wing down, pitch > 0 = nose up), heading (rad,
- *    compass: 0 = north, clockwise), spd (kt), alt (ft), boost/hull/msl/jt (0..1),
+ *    compass: 0 = north, clockwise), spd (km/h), mach, alt (ft), boost/hull/msl/jt (0..1),
  *    flares, maxFlares, wave, incoming (count), lockId (-1 none), lockHard (bool),
  *    range (display radius in world units), nTargets, targets[] — POOLED, read only the
  *    first nTargets: { x right, z ahead, y up (world units, jet-relative), id, kind }.
@@ -760,15 +760,15 @@ function createCockpit() {
     c.fillText(bd < 1 ? 'WL' : (d.bank > 0 ? 'R ' : 'L ') + bd, cx, 75);
 
     // ── speed tape (left) ──
-    const TW = 98, KPX = 2.0;
+    const TW = 98, KPX = 0.8;
     c.fillStyle = 'rgba(4,10,18,0.62)'; c.fillRect(0, 48, TW, 404);
     c.save(); c.beginPath(); c.rect(0, 48, TW, 404); c.clip();
     c.strokeStyle = '#e8eef2'; c.fillStyle = '#e8eef2'; c.lineWidth = 3; c.font = F_XS;
     c.textAlign = 'right'; c.textBaseline = 'middle';
-    const s0 = Math.floor((d.spd - 110) / 10) * 10;
-    for (let v = s0; v <= d.spd + 110; v += 10) {
+    const s0 = Math.floor((d.spd - 260) / 20) * 20;
+    for (let v = s0; v <= d.spd + 260; v += 20) {
       if (v < 0) continue;
-      const y = cy - (v - d.spd) * KPX, major = v % 50 === 0;
+      const y = cy - (v - d.spd) * KPX, major = v % 100 === 0;
       c.beginPath(); c.moveTo(TW, y); c.lineTo(TW - (major ? 18 : 10), y); c.stroke();
       if (major) c.fillText(String(v), TW - 22, y);
     }
@@ -776,8 +776,10 @@ function createCockpit() {
     c.fillStyle = '#000'; c.strokeStyle = d.boost > 0.05 ? '#ff9a1f' : '#ffffff'; c.lineWidth = 3;
     c.beginPath(); c.moveTo(2, cy - 25); c.lineTo(TW - 6, cy - 25); c.lineTo(TW - 6, cy - 10); c.lineTo(TW + 6, cy);
     c.lineTo(TW - 6, cy + 10); c.lineTo(TW - 6, cy + 25); c.lineTo(2, cy + 25); c.closePath(); c.fill(); c.stroke();
-    c.fillStyle = '#ffffff'; c.font = F_L; c.textAlign = 'right'; c.fillText(String(d.spd), TW - 10, cy + 2);
-    c.fillStyle = '#9fdcff'; c.font = F_XS; c.textAlign = 'center'; c.fillText('KT', TW / 2, 440);
+    c.fillStyle = '#ffffff'; c.font = d.spd >= 1000 ? F_M : F_L; c.textAlign = 'right'; c.fillText(String(d.spd), TW - 10, cy + 2);
+    c.fillStyle = 'rgba(4,10,18,0.92)'; c.fillRect(0, 48, TW, 32); c.fillRect(0, 424, TW, 28);
+    c.fillStyle = '#9fdcff'; c.font = F_XS; c.textAlign = 'center'; c.fillText('KM/H', TW / 2, 440);
+    c.fillStyle = d.mach >= 1 ? '#ffb347' : '#9fdcff'; c.fillText('M ' + d.mach.toFixed(2), TW / 2, 65);
 
     // ── altitude tape (right) ──
     const AX = 512 - TW - 4, FPX = 0.2;

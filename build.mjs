@@ -37,28 +37,39 @@ const dev = stamp(tpl.replace(MARK, () => '<script type="module" src="src/main.j
 
 // The copy that goes on the internet (cloud/) is the SAME page plus these lines: the marker
 // that turns on rooms and turns telemetry off (PUBLIC in src/core/boot.js), a tab icon, and
-// what a chat shows when someone pastes the link. The icon is inline because a browser asks
-// for /favicon.ico otherwise, and every miss would wake the server and count as a request.
-// cloud/public/ is the only folder visitors can read.
+// what a chat or a post shows when someone shares the link: a title, a line, a picture
+// (cloud/preview.jpg, 1200 x 630; its address must be a full one, or nobody loads it).
+// The icon is inline because a browser asks for /favicon.ico otherwise, and every miss
+// would wake the server and count as a request. cloud/public/ is the only folder visitors
+// can read.
 const PUBLIC_HEAD = `<meta name="vapor-host" content="public">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23060d0a'/%3E%3Cpath d='M16 3l2.6 10L29 21l-10-1.6L16 29l-3-9.6L3 21l10.4-8z' fill='%237ef0ac'/%3E%3C/svg%3E">
 <meta name="description" content="Free 3D jet combat in your browser. Fly solo, or dogfight your friends online.">
 <meta property="og:title" content="VAPOR STRIKE">
 <meta property="og:description" content="Free 3D jet combat in your browser. Fly solo, or dogfight your friends online.">
-<meta property="og:type" content="website">`;
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://vapor-strike.pages.dev/">
+<meta property="og:image" content="https://vapor-strike.pages.dev/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A fighter jet banks over a cloud at sunset. VAPOR STRIKE: free fighter jet game, play in your browser.">
+<meta name="twitter:card" content="summary_large_image">`;
 if (page.split('<head>').length !== 2) throw new Error('template must contain <head> exactly once');
 const pub = page.replace('<head>', () => `<head>\n${PUBLIC_HEAD}`);
 const PUB = path.join(ROOT, 'cloud/public/index.html');
+const pic = fs.readFileSync(path.join(ROOT, 'cloud/preview.jpg')), PIC = path.join(ROOT, 'cloud/public/preview.jpg');
 
 if (process.argv.includes('--check')) {
   const cur = fs.existsSync(path.join(ROOT, 'index.html')) ? fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8') : '';
   if (cur !== page) { console.error('index.html is out of date — run: npm run build'); process.exit(1); }
   if (!fs.existsSync(PUB) || fs.readFileSync(PUB, 'utf8') !== pub) { console.error('cloud/public/index.html is out of date — run: npm run build'); process.exit(1); }
+  if (!fs.existsSync(PIC) || !fs.readFileSync(PIC).equals(pic)) { console.error('cloud/public/preview.jpg is out of date — run: npm run build'); process.exit(1); }
   console.log('index.html is up to date');
 } else {
   fs.writeFileSync(path.join(ROOT, 'index.html'), page);
   fs.writeFileSync(path.join(ROOT, 'dev.html'), dev);
   fs.mkdirSync(path.dirname(PUB), { recursive: true });
   fs.writeFileSync(PUB, pub);
+  fs.writeFileSync(PIC, pic);
   console.log(`built index.html (${(page.length / 1024).toFixed(0)} KB), dev.html and cloud/public/index.html`);
 }

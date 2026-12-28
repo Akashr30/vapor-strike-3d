@@ -13,7 +13,8 @@ const _v1 = new THREE.Vector3();
 provide({
   get HUD() { return HUD; },
   get HUD_ALT_K() { return HUD_ALT_K; },
-  get HUD_SPD_K() { return HUD_SPD_K; },
+  get HUD_MACH() { return HUD_MACH; },
+  get hudKmh() { return hudKmh; },
   get _toastT() { return _toastT; }, set _toastT(v) { _toastT = v; },
 });
 
@@ -29,9 +30,20 @@ provide({
 // re-lays-out the overlay while the jet is just cruising. Blinks and pulses are
 // CSS animations for the same reason — no per-frame style writes.
 // ══════════════════════════════════════════════════════════════
-const HUD_SPD_K = 4.0;      // world units/s → the "knots" on the tape
+const HUD_MACH = 1225;      // km/h at Mach 1, low over the sea
 const HUD_ALT_K = 3.3;      // world units    → the "feet" on the tape
 const HUD_TOAST_T = 2.0;    // seconds a toast lives (real time)
+/**
+ * The speed on the dial, km/h. The jet flies as fast as is good to fly (90 units a second, 165
+ * with the burner); the dial says what a real one would be doing then: 800 km/h in cruise, Mach
+ * 1.5 with the burner lit, and never under 700 in the air, however hard it brakes in a J-turn.
+ * On the catapult it counts up from nothing. Only the number: nothing flies by it.
+ */
+function hudKmh(p) {
+  const v = p.speed, u = v / p.baseSpeed;
+  if (u >= 1) return Math.round(800 + (v - p.baseSpeed) / (p.boostSpeed - p.baseSpeed) * (1.5 * HUD_MACH - 800));
+  return Math.round(G.state === 'launch' ? 800 * u : 700 + 100 * clamp01(u));
+}
 const HUD_WARN_MAX = 2;     // warning lines latched at once — enforced in setWarning()
 
 // `var`, not `const`, ON PURPOSE: startWave() lives in an EARLIER section and
@@ -47,6 +59,7 @@ var HUD = {
     wave: document.getElementById('hWave'),
     waveSt: document.getElementById('hWaveSt'),
     spd: document.getElementById('hSpd'),
+    mach: document.getElementById('hMach'),
     alt: document.getElementById('hAlt'),
     ab: document.getElementById('hAB'),
     hull: document.getElementById('hBL'),
@@ -98,7 +111,7 @@ for (let i = 0; i < G.maxFlares; i++) {
 
 // last value written for every field — the dirty-check that keeps the DOM quiet
 const _hudC = {
-  cls: null, score: -1, wave: -1, wst: '', spd: -1, alt: -1, ab: -1,
+  cls: null, score: -1, wave: -1, wst: '', spd: -1, mach: -1, alt: -1, ab: -1,
   hp: -1, hpw: -1, hull: '', fl: -1, msl: -1, mslT: -2, rdy: -1,
   lockK: -2, lockCls: '', w0: '\u0000', w1: '\u0000', con: -1,
 };
@@ -129,8 +142,12 @@ registerSystem('hud', 95, (dt, t, rdt) => {
   if (wst !== _hudC.wst) { R.waveSt.textContent = wst; _hudC.wst = wst; }
 
   // ── speed / altitude / afterburner ──
-  const spd = Math.round(p.speed * HUD_SPD_K);
-  if (spd !== _hudC.spd) { R.spd.textContent = hudPad(spd, 3); _hudC.spd = spd; }
+  const spd = hudKmh(p);
+  if (spd !== _hudC.spd) {
+    R.spd.textContent = hudPad(spd, 3); _hudC.spd = spd;
+    const mach = Math.round(spd / HUD_MACH * 100);
+    if (mach !== _hudC.mach) { R.mach.textContent = (mach / 100).toFixed(2); R.mach.classList.toggle('on', mach >= 100); _hudC.mach = mach; }
+  }
   const alt = Math.round(Math.max(0, p.root.position.y) * HUD_ALT_K);
   if (alt !== _hudC.alt) { R.alt.textContent = hudPad(alt, 4); _hudC.alt = alt; }
   // J-turn readiness: ACTIVE while reversing, else RDY or the whole seconds remaining.
@@ -221,8 +238,9 @@ registerSystem('hud', 95, (dt, t, rdt) => {
 export {
   HUD,
   HUD_ALT_K,
-  HUD_SPD_K,
+  HUD_MACH,
   HUD_TOAST_T,
   _warns,
+  hudKmh,
   hudPad,
 };

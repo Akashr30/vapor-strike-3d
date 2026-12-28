@@ -470,7 +470,7 @@ async function poll(){
     ['Server', 'ONLINE', 'up '+dur(d.server.uptime), 'ok'],
     ['Game hits', t.game_hits, t.unique_ips+' unique IP'+(t.unique_ips===1?'':'s'), ''],
     ['Live sessions', g.live_sessions, g.total_sessions+' total this run', g.live_sessions?'ok':''],
-    ['Speed', spdNow ? spdNow+' kt' : '—', spdPk ? 'peak '+spdPk+' kt' : 'nobody airborne', ''],
+    ['Speed', spdNow ? spdNow+' km/h' : '—', spdPk ? 'peak '+spdPk+' km/h' : 'nobody airborne', ''],
     ['Altitude', altNow ? altNow+' ft' : '—', altPk ? 'peak '+altPk+' ft' : 'nobody airborne', ''],
     ['Avg FPS', g.fps_avg || '—', g.fps_worst ? 'worst '+g.fps_worst : 'no live tab', fpsCls],
     ['Game errors', g.errors, g.errors ? 'see below' : 'none reported', g.errors?'bad':'ok'],
@@ -484,7 +484,7 @@ async function poll(){
 
   $('sessions').innerHTML = table(
     [{h:'Session',k:'sid'},{h:'IP',k:'ip'},{h:'',k:'live'},{h:'State',k:'state'},
-     {h:'Spd kt',k:'spd',num:1},{h:'Alt ft',k:'alt',num:1},
+     {h:'Spd km/h',k:'spd',num:1},{h:'Alt ft',k:'alt',num:1},
      {h:'Wave',k:'wave',num:1},{h:'Score',k:'score',num:1},{h:'Kills',k:'kills',num:1},
      {h:'FPS',k:'fps',num:1},{h:'Errors',k:'errors',num:1},{h:'Last beacon',k:'last'}],
     g.sessions.map(s=>{

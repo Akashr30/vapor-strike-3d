@@ -50,7 +50,7 @@ const CK_MFD_HZ = 12;        // instrument refresh: smooth enough, and two canva
 let COCKPIT = null;          // built lazily on first use — zero cost if never opened
 let _ckMfdT = -1;
 const _ckData = {
-  bank: 0, pitch: 0, heading: 0, spd: 0, alt: 0, boost: 0, hull: 1, msl: 1, jt: 1,
+  bank: 0, pitch: 0, heading: 0, spd: 0, mach: 0, alt: 0, boost: 0, hull: 1, msl: 1, jt: 1,
   flares: 0, maxFlares: 3, wave: 0, incoming: 0, lockId: -1, lockHard: false,
   range: 1600, nTargets: 0,
   targets: Array.from({ length: 32 }, () => ({ x: 0, z: 0, y: 0, id: 0, kind: 'enemy' })),
@@ -63,7 +63,7 @@ function ckGather() {
   const fl = Math.hypot(_ckTP.x, _ckTP.z) || 1, fx = _ckTP.x / fl, fz = _ckTP.z / fl;
   let hdg = Math.atan2(fx, -fz); if (hdg < 0) hdg += Math.PI * 2;
   d.heading = hdg; d.bank = p.bank; d.pitch = p.climb;
-  d.spd = Math.round(p.speed * late.HUD_SPD_K);
+  d.spd = late.hudKmh(p); d.mach = d.spd / late.HUD_MACH;
   d.alt = Math.round(Math.max(0, p.root.position.y) * late.HUD_ALT_K);
   d.boost = p.boost01; d.hull = clamp01(G.health / G.maxHealth);
   d.flares = G.flares; d.maxFlares = G.maxFlares;

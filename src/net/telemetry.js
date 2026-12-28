@@ -1,7 +1,7 @@
 // VAPOR STRIKE — src/net/telemetry.js
 
 import { G, PUBLIC, registerSystem } from '../core/boot.js';
-import { HUD_ALT_K, HUD_SPD_K } from '../ui/hud.js';
+import { HUD_ALT_K, hudKmh } from '../ui/hud.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: TELEMETRY (optional, silent, same-origin only)
@@ -33,7 +33,7 @@ function tele(kind, extra) {
     sid: _teleSid, kind,
     state: G.state, wave: G.wave, score: G.score,
     kills: G.kills || 0, fps: Math.round(G.fps || 0), fps_min: Math.round(_teleFpsMin),
-    spd: p ? Math.round(p.speed * HUD_SPD_K) : 0,
+    spd: p ? hudKmh(p) : 0,
     alt: p ? Math.round(Math.max(0, p.root.position.y) * HUD_ALT_K) : 0,
   }, extra || {}));
   try {

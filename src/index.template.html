@@ -91,6 +91,7 @@
   #hTR{right:14px;top:30px;text-align:right}
   #hTR .row{justify-content:flex-end}
   #hTR #hAB{visibility:hidden;color:#ffd9a0;border-color:rgba(255,200,130,.55)}
+  #hTR #hMach.on{color:#ffd9a0}
   #hTR #hAB.on{visibility:visible;animation:abp .5s steps(1,end) infinite}
   @keyframes abp{0%,49%{opacity:1}50%,100%{opacity:.5}}
 
@@ -516,9 +517,9 @@ addEventListener('unhandledrejection', e => __logErr('promise: ' + e.reason));
 
     <!-- top-right: speed / altitude, tucked below the dev FPS line -->
     <div class="pnl" id="hTR">
-      <div class="row"><span class="lbl">SPD</span><span class="val" id="hSpd">000</span><span class="lbl">KT</span></div>
+      <div class="row"><span class="lbl">SPD</span><span class="val" id="hSpd">000</span><span class="lbl">KM/H</span></div>
       <div class="row"><span class="lbl">ALT</span><span class="val" id="hAlt">0000</span><span class="lbl">FT</span></div>
-      <div class="row"><span class="tag" id="hAB">A/B</span></div>
+      <div class="row"><span class="tag" id="hAB">A/B</span><span class="lbl">MACH</span><span class="val" id="hMach">0.00</span></div>
     </div>
 
     <!-- bottom-left: hull integrity + flare load -->

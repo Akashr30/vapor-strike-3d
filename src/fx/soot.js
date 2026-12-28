@@ -49,9 +49,26 @@ const SOOT = {
   roll:   { life: [3.0, 4.6], r0: [2.3, 3.6], r1: [7.0, 11.5], heat: 1.60, cool: 0.80, tone: [0.27, 0.40], pale: 1.1, brown: 0.12, full: 0.90, drag: 1.25, rise: 7.5, fall: 0, stir: 2.4, wear: 0.72 },
   blaze:  { life: [0.45, 0.85], r0: [1.5, 2.3], r1: [2.2, 3.2], heat: 1.45, cool: 0.55, tone: [0.24, 0.36], brown: 0.12, full: 0.95, drag: 1.2, rise: 8.5, fall: 0, stir: 1.6, wear: 1.1 },
   spray:  { life: [1.0, 2.2], r0: [0.55, 1.10], r1: [2.6, 5.0], heat: 0, cool: 0.1, tone: [0.74, 0.92], brown: -1, full: 0.74, drag: 0.42, rise: 0, fall: 25, stir: 2.2, worn: 0.42, wear: 0.95 },
+  burst:  { life: [0.6, 1.4], r0: [0.90, 1.70], r1: [3.8, 7.2], heat: 0, cool: 0.1, tone: [0.78, 0.94], brown: -1, full: 0.42, drag: 5.0, rise: 0.6, fall: 5, stir: 4.0, worn: 0.46, wear: 0.90 },
   mist:   { life: [1.8, 3.4], r0: [2.6, 4.0], r1: [8.0, 12.0], heat: 0, cool: 0.1, tone: [0.74, 0.88], brown: -1, full: 0.40, drag: 1.4, rise: 1.4, fall: 0, stir: 2.0, worn: 0.50, wear: 0.8 },
   dirt:   { life: [1.5, 3.2], r0: [1.1, 1.9], r1: [4.0, 7.0], heat: 0, cool: 0.1, tone: [0.30, 0.44], brown: 1, full: 0.88, drag: 1.5, rise: 0.4, fall: 9, stir: 2.2, wear: 1.2 },
 };
+
+/* what a near cloud leaves of a pixel vFar away (cloudNear.js): all of what is before its mist, none of what is behind */
+const MIST_GLSL = `
+float clear() {
+  if ( uMistPx.x == 0.0 ) return 1.0;
+  vec4 m = texture2D( uMist, gl_FragCoord.xy * uMistPx );
+  return m.a < 0.01 ? 1.0 : 1.0 - min( m.a, 1.0 ) * smoothstep( -8.0, 8.0, vFar - m.z / m.a * 1000.0 );
+}`;
+/* burning fuel by its heat: dark red, orange, yellow, nearly white */
+const FLAME_GLSL = `
+vec3 flame( float t ) { float g = clamp( ( t - 0.20 ) / 1.15, 0.0, 1.0 ), b = clamp( ( t - 0.70 ) / 1.05, 0.0, 1.0 ); return vec3( smoothstep( 0.02, 0.55, t ), 0.92 * g * sqrt( g ), 0.72 * b * b ); }`;
+
+/* sunlight as white water throws it back. A low sun only tints it: with all of an evening's orange
+   in it a splash looked like a fire */
+const WET_GLSL = `
+vec3 wetSun( vec3 c, float high ) { float low = 1.0 - smoothstep( 0.04, 0.34, high ); return mix( c, vec3( dot( c, vec3( 0.30, 0.59, 0.11 ) ) ), 0.85 * low ) * ( 1.0 - 0.22 * low ); }`;
 
 let puff = null, shard = null, sootClear = null, sootCount = () => 0;
 if (NATURE) natQuiet(() => {
@@ -131,7 +148,7 @@ void main() {
   vec3 r = normalize( vec3( e.z, 0.0, -e.x ) + vec3( 1e-4, 0.0, 0.0 ) ), u = cross( e, r );
   float c = cos( aQ.x ), s = sin( aQ.x ), scrap = step( 1.5, aR.z ), wet = step( aR.y, -0.5 );
   vec3 ax = r * c + u * s, ay = u * c - r * s;
-  vU = position.xy;
+  vU = position.xy * mix( 1.15, 1.0, scrap );      // (room past the rim for the billows that stand out)
   vec3 w = aP.xyz + ( ax * vU.x * mix( 1.0, 0.74, wet ) + ay * vU.y * mix( mix( 1.0, 1.45, wet ), cos( aQ.w ), scrap ) ) * aP.w;
   vSun = vec3( dot( hzSun, ax ), dot( hzSun, ay ), dot( hzSun, e ) ); vUp = vec3( ax.y, ay.y, e.y );
   vQ = aQ; vR = aR; vOver = ( w.y - aR.w ) / ( 0.55 * aP.w );
@@ -144,16 +161,9 @@ void main() {
     fragmentShader: `
 uniform sampler2D uPuff, uMist;
 uniform vec2 uMistPx;                             // (0: no cloud is near)
-uniform vec3 uSunT, uAmbT, uAmbS;
+uniform vec3 uSunT, uAmbT, uAmbS, hzSun;
 varying vec2 vU; varying vec4 vQ, vR, vHz; varying vec3 vSun, vUp; varying float vOver, vFar;
-/* what a near cloud leaves of it (cloudNear.js): all of what is before its mist, none of what is behind */
-float clear() {
-  if ( uMistPx.x == 0.0 ) return 1.0;
-  vec4 m = texture2D( uMist, gl_FragCoord.xy * uMistPx );
-  return m.a < 0.01 ? 1.0 : 1.0 - min( m.a, 1.0 ) * smoothstep( -8.0, 8.0, vFar - m.z / m.a * 1000.0 );
-}
-/* burning fuel by its heat: dark red, orange, yellow, nearly white */
-vec3 flame( float t ) { float g = clamp( ( t - 0.20 ) / 1.15, 0.0, 1.0 ), b = clamp( ( t - 0.70 ) / 1.05, 0.0, 1.0 ); return vec3( smoothstep( 0.02, 0.55, t ), 0.92 * g * sqrt( g ), 0.72 * b * b ); }
+${MIST_GLSL}${FLAME_GLSL}${WET_GLSL}
 void main() {
   if ( vR.z > 1.5 ) {                             // a bent, three-cornered scrap that glints as it turns
     vec2 q = vU + vec2( 0.35 * vU.y * ( vR.z * 4.0 - 10.0 ), 0.0 );
@@ -163,7 +173,7 @@ void main() {
     return;
   }
   float rr = dot( vU, vU );
-  if ( rr >= 1.0 ) discard;
+  if ( rr >= 1.32 ) discard;
   float wet = step( vR.y, -0.5 ), k = mix( 1.0, 1.7, wet );
   vec2 o = vec2( fract( vR.z * 7.13 ), fract( vR.z * 31.7 ) );
   vec3 a = texture2D( uPuff, vU * 0.150 * k + o ).xyz, b = texture2D( uPuff, vU * 0.37 * k - o.yx * 1.7 + 0.05 * vQ.w ).xyz;
@@ -171,16 +181,16 @@ void main() {
   // how much of it there is: thick in the middle, a billow stands out past the rim, and the
   // air eats its way in from the creases. Fresh it has an edge, old smoke has none
   float D = 1.25 * ( 1.0 - rr ) + 1.9 * ( h - 0.52 ) - 0.14;
-  float al = smoothstep( vQ.w, vQ.w + mix( 0.20, mix( 1.15, 0.90, wet ), clamp( vQ.w * mix( 2.2, 1.0, wet ), 0.0, 1.0 ) ), D ) * smoothstep( 1.0, 0.84, rr ) * vQ.z * clamp( vOver, 0.0, 1.0 );
+  float al = smoothstep( vQ.w, vQ.w + mix( 0.20, mix( 1.15, 0.90, wet ), clamp( vQ.w * mix( 2.2, 1.0, wet ), 0.0, 1.0 ) ), D ) * smoothstep( 1.32, 1.02, rr ) * vQ.z * clamp( vOver, 0.0, 1.0 );
   if ( al < 0.004 ) discard;
-  vec3 n = normalize( vec3( vU * 0.95 + ( a.xy - 0.5 ) * 2.6 + ( b.xy - 0.5 ) * 1.5, sqrt( 1.0 - rr ) + 0.10 ) );
+  vec3 n = normalize( vec3( vU * 0.95 + ( a.xy - 0.5 ) * 2.6 + ( b.xy - 0.5 ) * 1.5, sqrt( max( 1.0 - rr, 0.0 ) ) + 0.10 ) );
   float sun = smoothstep( -0.25, 1.0, dot( n, vSun ) ), sky = 0.5 + 0.5 * dot( n, vUp );
   sun = mix( sun, 0.45 + 0.55 * sun, wet );        // light goes right through water drops
-  vec3 amb = mix( uAmbS, uAmbT, wet );
+  vec3 amb = mix( uAmbS, uAmbT, wet ), key = mix( uSunT, wetSun( uSunT, hzSun.y ), wet );
   // (the shaded side of smoke is grey, never black: light finds its way round it)
-  vec3 col = vR.x * mix( vec3( 1.0 ), vec3( 1.0, 0.80, 0.58 ), clamp( vR.y, 0.0, 1.0 ) ) * ( uSunT * sun * mix( 0.78, 1.15, wet ) + amb * mix( 0.66 + 0.50 * sky, 0.22 + 0.70 * sky, wet ) ) * mix( 0.60 + 0.54 * h, 0.42 + 0.80 * h, wet );
+  vec3 col = vR.x * mix( vec3( 1.0 ), vec3( 1.0, 0.80, 0.58 ), clamp( vR.y, 0.0, 1.0 ) ) * ( key * sun * mix( 0.78, 1.15, wet ) + amb * mix( 0.66 + 0.50 * sky, 0.22 + 0.70 * sky, wet ) ) * mix( 0.60 + 0.54 * h, 0.42 + 0.80 * h, wet );
   // thin smoke before the sun lets it through
-  col += vR.x * uSunT * ( 0.14 + 0.60 * ( 1.0 - al ) ) * pow( max( -vSun.z, 0.0 ), 3.0 );
+  col += vR.x * key * ( 0.14 + 0.60 * ( 1.0 - al ) ) * pow( max( -vSun.z, 0.0 ), 3.0 );
   col = mix( col, vHz.rgb, vHz.a );
   // the outside of a billow goes dark first, the creases glow on
   float t = 1.80 * vQ.y - 1.02 * clamp( ( h - 0.24 ) * 1.8, 0.0, 1.0 ) - 0.30 * rr, m = smoothstep( 0.04, 0.50, t );
@@ -251,7 +261,10 @@ void main() {
 }, 0x534F4F55);
 
 export {
+  FLAME_GLSL,
+  MIST_GLSL,
   SOOT,
+  WET_GLSL,
   puff,
   shard,
   sootClear,

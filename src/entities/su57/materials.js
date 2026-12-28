@@ -1,6 +1,7 @@
 // VAPOR STRIKE — src/entities/su57/materials.js
 
 import * as THREE from 'three';
+import { NATURE } from '../../world/nature.js';
 import { LIVERY, makeCamoTexture, makeFinTexture, makeNozzleTexture } from './liveries.js';
 
 // ══════════════════════════════════════════════════════════════
@@ -26,13 +27,15 @@ function su57Materials(livery, detail) {
     hot: new THREE.MeshStandardMaterial({
       map: makeNozzleTexture(), color: P.metal, roughness: 0.52, metalness: 0.55, flatShading: true,
     }),
-    glow: new THREE.MeshBasicMaterial({ color: P.glow }),
+    // NATURE: the disc is only the dark of a cold engine (the parked jets'); fx/burner.js lights the others
+    glow: new THREE.MeshBasicMaterial({ color: NATURE ? 0x08080a : P.glow }),
     glass: new THREE.MeshStandardMaterial({
       color: P.glass, roughness: 0.08, metalness: 0.55, transparent: true, opacity: 0.74,
       emissive: P.glass, emissiveIntensity: 0.55,
     }),
     accent: new THREE.MeshStandardMaterial({ color: P.trim, roughness: 0.55, metalness: 0.3, flatShading: true }),
   };
+  if (NATURE) m.hot.color.multiplyScalar(0.45);      // burnt metal: in the sun the petals shone like cream paint
   _matCache.set(key, m);
   return m;
 }

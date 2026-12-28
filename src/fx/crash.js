@@ -36,6 +36,16 @@ import { SOOT, puff, shard, sootClear } from './soot.js';
 // here is solid, scored or on radar; it keeps its own random stream, and every THREE object
 // is built at boot. What to draw is soot.js's business; this module says where and when.
 // ══════════════════════════════════════════════════════════════
+/** How high the land as it is DRAWN stands at a world point; far below the sea where there is none. */
+function landY(x, z) {
+  let g = terRenderedY(x, z);
+  // (an island says -1 where it is not: taken for a height, that is land in every trough of the swell,
+  //  and a jet that fell in one burned on the water instead of throwing it up)
+  for (let n = 0; n < islands.length; n++) { const y = islRenderedY(n, x, z); if (y !== -1 && y > g) g = y; }
+  return g;
+}
+/** How high the sea as it is DRAWN stands there, `g` = landY() of the place: it lies down toward a beach (seaCalm, ocean.js). */
+const waterY = (x, z, t, g) => seaHeight(x, z, t) * (1 - 0.94 * smoothstep(-13.6, -7.5, g));
 if (NATURE) natQuiet(() => {
   const rnd = natRng(0x43524153), sym = (a) => (rnd() * 2 - 1) * a;
   const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Vector3();
@@ -156,10 +166,8 @@ if (NATURE) natQuiet(() => {
   const LAND = 1, SEA = 2, DECK = 3;
   let under = SEA;                                // what surface() found
   function surface(x, z) {
-    let g = terRenderedY(x, z);
-    for (let n = 0; n < islands.length; n++) { const y = islRenderedY(n, x, z); if (y > g) g = y; }
-    const s = seaHeight(x, z, time), d = late._cvSolid ? late.cvHeightAt(x, z) : 0;
-    if (d > g && d > s) { under = DECK; return d; }
+    const g = landY(x, z), s = waterY(x, z, time, g), d = late._cvSolid ? late.cvHeightAt(x, z) : 0;
+    if (d > 1 && d > g && d > s) { under = DECK; return d; }      // (it says 0 beside the ship, and a wave's trough is lower than that)
     if (g > s) { under = LAND; return g; }
     under = SEA; return s;
   }
@@ -452,3 +460,8 @@ if (NATURE) natQuiet(() => {
   });
   if (G.dev) window.__CRASH = { bodies, sites, GEO, skin, launch, shed, impact, burst, wreck: () => bodies.find((b) => b.on && b.main) || null };
 }, 0x43524154);
+
+export {
+  landY,
+  waterY,
+};

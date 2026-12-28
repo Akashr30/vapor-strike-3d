@@ -113,6 +113,10 @@ src/fx/soot.js            nature: fire, smoke, white water, dirt and scraps: one
 src/fx/crash.js           nature: what being hit does to a jet: smoke when hurt; a fireball and a burning, tumbling
                           wreck when killed (the bandit's own airframe cut into four pieces at boot); a splash
                           or a fire where it falls. The bomber's parts and rivals in multiplayer too
+src/fx/burner.js          nature: the engines, every jet's: a nozzle that is really deep (one flat lid; each pixel follows the
+                          eye's ray in) and the flame, a volume: short on dry thrust, long with bright diamonds on the burner
+src/fx/wake.js            nature: a jet low over the sea: two walls of spray in a V behind it, white churned water between
+                          them, and the cone of fog round the player's jet as it breaks Mach 1 down there
 src/mp/                   multiplayer client: net (socket, clock), remote (other jets, name
                           tags), lobby (screens), match (rules, spawn, death, spectating)
 src/mp/zone.js            the shrinking zone (server-planned keyframes, wall mesh, HUD panel,
@@ -121,8 +125,9 @@ cloud/                    the public server: room.js = all the rules of one room
                           room.test.mjs), worker.js = the thin Cloudflare layer (page + /ws?room=CODE,
                           one Durable Object per room), door.js = who may open a socket (both
                           addresses), pages/ = the pages.dev address (its /ws passes sockets on to the
-                          Worker's rooms), wrangler.jsonc = settings, public/ = the only folder
-                          visitors can read
+                          Worker's rooms), wrangler.jsonc = settings, preview.jpg = the picture a chat
+                          or a post shows with the link (a frame of the game with the title on it;
+                          build.mjs copies it), public/ = the only folder visitors can read
 dashboard.py, serve.sh    local server, telemetry dashboard
 mp.py                     the OFFICE arena server (WebSocket relay + referee), mounted by dashboard.py
 tools/mp_bot.py           stand-in pilots for testing multiplayer without a second person
@@ -146,6 +151,9 @@ build.mjs                 the bundler step
 - **Rounds 1 and 2 are easy on purpose** (enemies.js, `EASY`: one number per round, 1 = keeps its distance and takes
   turns, 0 = all out, from round 8). It is about how the bandits FLY; guns, missiles, speed and numbers grow on their
   own. Tune the list, not the rules: at 0 they are exactly the old ones, random draws included.
+- **The speed on the dial is a picture of speed, not the speed** (`hudKmh`, hud.js): the jet flies 90 to 165 units a
+  second, the dial says 800 km/h to Mach 1.5, and never under 700 in the air. HUD, cockpit and telemetry all ask
+  that one function. Nothing may fly by it; the cone in wake.js waits for its Mach 1 (`MACH1`).
 - **Lockable things** (enemy jets, boss hardpoints) implement the one Targetable interface —
   that is why lock-on, radar and missiles need no special cases.
 - The title is **"VAPOR STRIKE"**. No film titles, film characters or studio names may appear
@@ -162,7 +170,8 @@ build.mjs                 the bundler step
   countdown's first frames as one seeded stream, so it is the same world however frames fall), and the end of
   `drawRadar` → `late.mpRadarOverlay` (undefined unless a match is on). Re-check with the
   replay comparison below after touching any of them.
-- **The NATURE layer** (sea, clouds, the carrier's look, rock, snow, beaches, rivers, forests and their shadows, fire, smoke and crashes, start-screen gulls) is
+- **The NATURE layer** (sea, clouds, the carrier's look, rock, snow, beaches, rivers, forests and their shadows, fire, smoke and crashes,
+  engine flames, spray behind a low jet, start-screen gulls) is
   **on by default**; `?nature=0` is the classic look — exactly the old pixels and the old
   state (the replay's `exact` mode checks it). Rules for every nature module:
   - **Visual only.** Nothing solid, lockable or on radar; never feed `groundHeightAt`,
@@ -229,6 +238,13 @@ build.mjs                 the bundler step
     middle of fresh smoke is about 70 of 255; at 40 it still looked black. As it spreads it widens, lightens
     and goes see-through (do not let `wear` shrink it: a trail breaks into beads), and it goes to wisps before
     the lens (`uNear`). Mind the budget, 1500 puffs: from 80% full on, every other one is left out.
+    A puff's card is wider than the puff (1.15): cut off at the circle, its billows made a trail look like a stack of coins.
+  - **"Nothing here" can look like a height.** `islRenderedY` says -1 where the island is not, `cvHeightAt` says 0 beside
+    the ship, and a trough of the swell is lower than both: half of all wrecks once burned on open water because of it.
+    Ask `landY()` and `waterY()` (crash.js): the ground as drawn, and the sea as drawn (it lies down toward a beach).
+  - **White water takes its sunlight from `wetSun()`** (soot.js), or in the evening a splash is as orange as a fire.
+  - **The burner's heat and its brightness are two numbers** (burner.js, `t0` and `glow`): one dial for both turns the
+    engine pink. The jets' old exhaust discs are still there, black, behind the lid (materials.js, `glow`).
   - **The ship's shape keeps to carrier.js's measures** (deck height, the island's solid box). Do not raise
     a blast deflector behind the jet: it would stand between the launch camera and the jet.
   - **The blue rim light is the jets' own** (it separates their facets). On bare stone land.js turns
@@ -292,8 +308,8 @@ ahead), `&nature=0` (classic look). With `?dev=1`, `window.__TREES`, `__RV` (riv
 `__BIRDS` (the gulls: `at(i, t)` = the shader's path, `seek(t)` stages a moment, `keep()` the land mask), `__LAND` (the land shader's sun / snow uniforms; `shore(n)` = island n's
 per-spoke beach / rock-coast weights), `__SHORE` (`at(x, z)` = the sea's height map read back: height, land 0..1, height between -14 and 8),
 `__TREEART` (the tree textures and models), `__SHADE` (the shadow boxes), `__SEA`, `__CLOUDS`, `__CLOUDNEAR` and
-`__SHIP` (their uniforms and meshes), `__SMOKE` (`n()` = puffs alive) and `__CRASH` (`wreck()`, `launch`, `impact`, `burst`) expose the nature
-state (`__WARM`: the warm-up stand-ins; `__DEV.terStage`: re-snaps that found the staged
+`__SHIP` (their uniforms and meshes), `__SMOKE` (`n()` = puffs alive), `__CRASH` (`wreck()`, `sites`, `launch`, `impact`, `burst`), `__BURNER` and
+`__WAKE` (their uniforms and meshes) expose the nature state (`__WARM`: the warm-up stand-ins; `__DEV.terStage`: re-snaps that found the staged
 terrain twin ready / partly sent / missed), and `__DEV` carries `terRenderedY`, `islRenderedY`,
 `terSplitBC`, `terSlopeAt`, `islSlopeAt`, `forestDensity`, `terDrawnElev` for ground-contact probes.
 
