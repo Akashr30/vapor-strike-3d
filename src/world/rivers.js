@@ -7,6 +7,7 @@ import { camera, renderer, scene } from '../render/renderer.js';
 import { SUN_DIR, skyMat, sunLight } from '../render/sky.js';
 import { NATURE, natNoise, natQuiet, natRng } from './nature.js';
 import { HAZE_U } from './haze.js';
+import { natSoon } from './landArt.js';
 import { C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, seaShore } from './ocean.js';
 import { islMat } from './world.js';
 import { TER_C, TER_CC, TER_CFLOOR, TER_CW1, TER_HOLE0, TER_HOLE1, TER_K, TER_NI, TER_NO, TER_R, _terOX, _terOZ, terCut, terDrawnElev, terGorge, terGorgeNoise, terPosA, terSplitBC, terrainElev } from './terrain.js';
@@ -279,7 +280,7 @@ if (NATURE) {
       rvTime: { value: 0 }, rvRip: { value: rvRipple },
       rvDeep: { value: C_SEA_DEEP }, rvLit: { value: C_SEA_LIT }, rvCap: { value: C_SEA_CAP },
       rvBed: { value: C_RV_BED }, rvLand: { value: islMat.color },
-      rvZen: SU.uZenith, rvMid: SU.uMid, rvHor: SU.uHorizon, rvSun: SU.uSun, rvHaze: SU.uSunHaze,
+      rvSun: SU.uSun,
       rvSunDir: { value: SUN_DIR },
       rvSunC: { value: new THREE.Color() },   // the key light's colour × intensity (set per frame)
     };
@@ -287,7 +288,7 @@ if (NATURE) {
       roughness: 1, metalness: 0, fog: true,
       transparent: true, depthWrite: false,
     });
-    rvMat.customProgramCacheKey = () => 'vs-rivers-3';
+    rvMat.customProgramCacheKey = () => 'vs-rivers-4';
     rvMat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, HAZE_U, rvU);
       sh.vertexShader = sh.vertexShader
@@ -311,7 +312,7 @@ gl_Position.z += seaPull( vRvP.y, 1.6 );`);
 uniform float rvTime;
 uniform sampler2D rvRip;
 uniform vec3 rvDeep, rvLit, rvCap, rvBed, rvLand;
-uniform vec3 rvZen, rvMid, rvHor, rvSun, rvHaze, rvSunDir, rvSunC;
+uniform vec3 rvSun, rvSunDir, rvSunC;
 varying vec4 vRv;
 varying vec2 vRvF;
 varying vec4 vRvE;
@@ -324,16 +325,9 @@ vec3 rvOut( vec3 c ) {
 #endif
   return linearToOutputTexel( vec4( c, 1.0 ) ).rgb;
 }
-// the sky dome (sky.js) in direction d. The dome writes its colour raw, so this is
-// already what lands on screen, and it is the dome's own uniforms: it grades with it.
-vec3 rvSky( vec3 d ) {
-  float y = max( d.y, 0.0 );
-  vec3 col = mix( rvMid, rvZen, pow( y, 0.60 ) );
-  float haze = exp( -y * 6.5 );
-  col = mix( col, rvHor, haze * 0.62 );
-  float sd = max( dot( d, rvSunDir ), 0.0 );
-  return mix( col, rvHaze, pow( sd, 3.6 ) * 0.58 * ( 0.40 + 0.60 * haze ) );
-}`)
+// the sky in direction d, as the haze of this same material has it (haze.js)
+vec3 skyAt( vec3 d );
+vec3 rvSky( vec3 d ) { return skyAt( d ); }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
   // two-phase flow map: each phase drags the ripples downstream for one period and is
   // faded out as it resets, the other covering it half a period apart
@@ -400,7 +394,10 @@ vec3 rvSky( vec3 d ) {
     vec2 rvAx = vec2( vRvF.y, -vRvF.x ) / rvFl2;
     float rvRp = dot( rvR.xz, rvAx );
     float rvDw = max( vRvE.w - vRvE.x * sign( rvRp ), 4.0 );
-    rvOc = smoothstep( -0.025, 0.025, ( vRv.w * abs( rvRp ) - rvR.y * rvDw ) / ( vRv.w + rvDw ) )
+    // (one ripple shows rock, the next one sky, and there are more of them to a pixel the farther off:
+    //  a sharp switch made hard blue flakes of them)
+    float rvSoft = mix( 0.06, 0.26, smoothstep( 90.0, 700.0, rvDist ) );
+    rvOc = smoothstep( -rvSoft, rvSoft, ( vRv.w * abs( rvRp ) - rvR.y * rvDw ) / ( vRv.w + rvDw ) )
          * smoothstep( 0.5, 4.0, vRv.w );
     // the wall it meets faces back across the gorge, tilted up a little: lit by part of
     // the sky the water sees and by the sun as it falls on THAT face (warm at dusk on
@@ -445,7 +442,7 @@ vec3 rvSky( vec3 d ) {
       S.mesh.renderOrder = -2;
       scene.add(S.mesh);
     }
-    rvDraw = SHEETS[0].mesh;
+    rvDraw = SHEETS[0].mesh; natSoon(rvDraw);
 
     function rvSample(R, ix, iz, s) {
       const x = ix * R.step, z = iz * R.step;

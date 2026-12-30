@@ -24,6 +24,7 @@ import { QS } from '../core/boot.js';
 //     same samplers the ground painter uses, so a forest stands on forest floor.
 // ══════════════════════════════════════════════════════════════
 const NATURE = QS.get('nature') !== '0';
+if (NATURE) document.body.classList.add('real');      // (the page's own overlay: see body.real in the template)
 
 /** 0..1 hash of an integer lattice point (+ a salt to decorrelate uses). */
 function natHash(ix, iz, salt = 0) {

@@ -6,11 +6,14 @@ import { G, QS, SYSTEMS, registerSystem } from '../core/boot.js';
 import { clamp01, lerp, smoothstep } from '../core/math.js';
 import { bossIndex, bossUV } from '../core/geometry.js';
 import { camera, scene } from '../render/renderer.js';
+import { natQuiet } from './nature.js';
 import { seaHeight, seaShore } from './ocean.js';
 import { _h } from '../entities/su57/shared.js';
 import { plateGeom } from '../entities/su57/geometry.js';
 import { su57Materials } from '../entities/su57/materials.js';
 import { _geoCache, createSu57 } from '../entities/su57/factory.js';
+import { LIFT } from '../entities/su57/airframe.js';
+import { JET } from '../entities/su57/skin.js';
 import { _camAim, _camRoll } from '../camera/camera.js';
 import { islandHeightAt } from './world.js';
 import { terrainElev } from './terrain.js';
@@ -481,6 +484,13 @@ function cvBuild() {
       }
       cvAir.add(new THREE.Mesh(cvMerge(list), M[key]));
     }
+    // NATURE: the real shape instead, on its wheels
+    if (JET.low) natQuiet(() => {
+      for (const m of cvAir.children.slice()) cvAir.remove(m);
+      for (const s of CV_PARKED) for (const [g, m] of [[JET.low.skin, JET.skin.parked], [JET.low.glass, JET.glass]]) {
+        const o = new THREE.Mesh(g, m); o.position.set(s[0], CV_DECK_Y + CV_JET_Y + LIFT, s[1]); o.rotation.y = s[2]; cvAir.add(o);
+      }
+    }, 0x5041524B);
   }
   carrier.add(cvAir);
 
@@ -749,7 +759,7 @@ registerSystem('launch', 25, (dt, t, rdt) => {
         late.FX.shake(0.75);
         p.model.localToWorld(_cv2.set(0, -0.4, 6.4));
         late.FX.explosion(_cv2, 0.55, _cvSteam);    // catapult steam off the shuttle
-        if (typeof late.SFX !== 'undefined') { late.SFX.play('missile'); late.SFX.play('hit'); }
+        if (typeof late.SFX !== 'undefined') late.SFX.play('cat');
         if (typeof late.HUD !== 'undefined' && late.HUD.toast) late.HUD.toast('LAUNCH');
       }
       cvSetOnDeck(0.5 * CV_ACC * u * u, smoothstep(0.74, 1, u / CV_STROKE_T) * 0.09);

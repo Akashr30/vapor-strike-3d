@@ -11,6 +11,7 @@ import { INPUT } from '../player/input.js';
 import { TURN_RATE } from '../player/flight.js';
 import { _ckOn } from '../camera/camera.js';
 import { NATURE, natQuiet } from './nature.js';
+import { natSoon } from './landArt.js';
 import { NAT_G, SUN_HX, SUN_HZ, natGround } from './land.js';
 import { CLD_N, C_ISL_GRASS, C_NAT_SUNROCK, C_ISL_ROCK, C_ISL_SAND, C_ISL_SCREE, C_ISL_VEG, ISL_N, ISL_SPAWN0, ISL_SPAWN1, cldDraw, cldRecycle, islCull, islMat, islPaintStep, islRecycle, islandHeightAt } from './world.js';
 // names an earlier module needs at run time (see core/late.js)
@@ -356,6 +357,7 @@ const terGeo = new THREE.BufferGeometry();
 const terMesh = new THREE.Mesh(terGeo, islMat);
 terMesh.frustumCulled = false;
 scene.add(terMesh);
+if (NATURE) natSoon(terMesh);
 
 // ─────────────────────── TERRAIN STAGING (NATURE only) ───────────────────────
 // A re-snap rewrites every vertex of the drawn rings (the mesh is row-major in LOCAL
@@ -971,7 +973,7 @@ registerSystem('terrain', 34, (dt, t, rdt) => {
     _terWarnT -= rdt;
     if (_terWarnT <= 0) {
       _terWarnT = TER_WARN_BEEP;
-      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('warning');
+      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('pullup');
     }
   } else _terWarnT = 0;
 
@@ -996,7 +998,7 @@ registerSystem('terrain', 34, (dt, t, rdt) => {
       late.FX.explosion(_tv2, 1.7, { water });
       late.FX.shake(1.0);
       late.FX.flash(water ? '#a8e4ff' : '#ffb070', 0.75);
-      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('explosion');
+      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play(water ? 'diveSea' : 'diveLand');
       late.damagePlayer(G.maxHealth * 2, water ? 'water' : 'terrain');
     } else {
       // a graze: skip along the surface, bleed hull, and let the envelope save you

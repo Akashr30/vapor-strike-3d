@@ -10,8 +10,8 @@ import { seaHeight, seaShore } from '../world/ocean.js';
 import { islRenderedY, islands } from '../world/world.js';
 import { terRenderedY } from '../world/terrain.js';
 import { CLOUD_LIGHT } from '../world/cloudArt.js';
-import { _geoCache } from '../entities/su57/factory.js';
-import { su57Materials } from '../entities/su57/materials.js';
+import { H, M } from '../entities/su57/airframe.js';
+import { JET } from '../entities/su57/skin.js';
 import { BOSS_K, BOSS_TURRETS, bossChunks, bossMats } from '../enemies/boss.js';
 import { FX } from './effects.js';
 import { SOOT, puff, shard, sootClear } from './soot.js';
@@ -55,8 +55,8 @@ if (NATURE) natQuiet(() => {
   const CUT_X = 2.05, CUT_Z = 2.5;                // where a wing and the tail come off
   const PIECES = [CORE, TAIL, WING_L, WING_R].map(() => []);
   {
-    // a corner = x, y, z, u, v, shade
-    const mid = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+    // a corner = x, y, z, normal, place on the lines, place on the paint, sky it sees, what it is made of
+    const mid = (a, b, t) => a.map((v, i) => (i < 11 ? v + (b[i] - v) * t : v));
     /** Cut a flat shape by f = 0: [where f < 0, where f > 0]; the cut edge goes to `rim`. */
     const cut = (P, f, rim) => {
       const lo = [], hi = [], on = [];
@@ -70,47 +70,40 @@ if (NATURE) natQuiet(() => {
     };
     const keep = (piece, P) => { for (let i = 2; i < P.length; i++) PIECES[piece].push(P[0], P[i - 1], P[i]); };
     const rims = [[], [], []];                    // left wing's, right wing's, tail's
-    const SHADE = { fin: 0.62, dark: 0.18, hot: 0.42, hole: 0.10, glass: 0.10, accent: 0.4 };
-    for (const [key, geo] of _geoCache.get('low')) {
-      if (key === 'glow') continue;               // (its engines are out)
-      const p = geo.attributes.position, uv = geo.attributes.uv, c = geo.attributes.color, ix = geo.index.array;
-      for (let i = 0; i < ix.length; i += 3) {
-        const T = [0, 1, 2].map((k) => { const j = ix[i + k], x = p.getX(j), z = p.getZ(j);
-          return [x, p.getY(j), z, key === 'body' ? uv.getX(j) : x / 10.9 + 0.5, key === 'body' ? uv.getY(j) : 1 - (z + 6.6) / 13.2, c ? c.getX(j) : SHADE[key]]; });
-        const mx = Math.abs(T[0][0] + T[1][0] + T[2][0]) / 3, mz = (T[0][2] + T[1][2] + T[2][2]) / 3;
-        // the tailplanes stand outside the wings' cut, but go with the tail
-        if (mx > 1.8 && mz > mx + 0.98) { keep(1, T); continue; }
-        const [inL, wl] = cut(T, (a) => -a[0] - CUT_X, rims[0]), [inn, wr] = inL.length ? cut(inL, (a) => a[0] - CUT_X, rims[1]) : [[], []];
-        keep(2, wl); keep(3, wr);
-        if (inn.length) { const [core, tail] = cut(inn, (a) => a[2] - CUT_Z, rims[2]); keep(0, core); keep(1, tail); }
-      }
+    const g = JET.low.skin.attributes, P = g.position.array, N = g.normal.array, T = g.uv.array, Q = g.aCam.array, K = g.aAtt.array, ix = JET.low.skin.index.array;
+    const corner = (j) => [P[j * 3], P[j * 3 + 1], P[j * 3 + 2], N[j * 3], N[j * 3 + 1], N[j * 3 + 2], T[j * 2], T[j * 2 + 1], Q[j * 2], Q[j * 2 + 1], K[j * 4], K[j * 4 + 1]];
+    for (let i = 0; i < ix.length; i += 3) {
+      if (K[ix[i] * 4 + 2] >= H.WHEEL) continue;     // (the wheels are folded away)
+      const C = [corner(ix[i]), corner(ix[i + 1]), corner(ix[i + 2])], mx = Math.abs(C[0][0] + C[1][0] + C[2][0]) / 3, mz = (C[0][2] + C[1][2] + C[2][2]) / 3;
+      // the tailplanes stand outside the wings' cut, but go with the tail
+      if (mx > 1.8 && mz > mx + 0.98) { keep(1, C); continue; }
+      const [inL, wl] = cut(C, (a) => -a[0] - CUT_X, rims[0]), [inn, wr] = inL.length ? cut(inL, (a) => a[0] - CUT_X, rims[1]) : [[], []];
+      keep(2, wl); keep(3, wr);
+      if (inn.length) { const [core, tail] = cut(inn, (a) => a[2] - CUT_Z, rims[2]); keep(0, core); keep(1, tail); }
     }
     // the raw ends are closed with a black patch, seen from both sides
     [[0, 2], [0, 3], [0, 1]].forEach((of, r) => {
-      const n = rims[r].length * 2, m = [0, 0, 0, 0, 0, 0];
-      for (const s of rims[r]) for (const a of s) for (let i = 0; i < 6; i++) m[i] += a[i] / n;
-      m[5] = 0.05;
-      for (const [a, b] of rims[r]) { const A = a.slice(), B = b.slice(); A[5] = B[5] = 0.05; for (const o of of) PIECES[o].push(m, A, B, m, B, A); }
+      const n = rims[r].length * 2, m = new Array(12).fill(0), black = (a) => { const o = a.slice(); o[10] = 60; o[11] = M.VOID; return o; };
+      for (const s of rims[r]) for (const a of s) for (let i = 0; i < 11; i++) m[i] += a[i] / n;
+      for (const [a, b] of rims[r]) for (const o of of) { const A = black(a), B = black(b), C = black(m); PIECES[o].push(C, A, B, C, B, A); }
     });
   }
   /* What each piece turns about, where it burns, and how the air holds it */
   const HUB = [[0, 0, -1.2], [0, 0, 4.0], [-3.3, -0.05, 1.0], [3.3, -0.05, 1.0]];
   const GEO = PIECES.map((V, k) => {
-    const g = new THREE.BufferGeometry(), n = V.length, P = new Float32Array(n * 3), T = new Float32Array(n * 2), C = new Float32Array(n * 3);
+    const g = new THREE.BufferGeometry(), n = V.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), T = new Float32Array(n * 2), Q = new Float32Array(n * 2), A = new Uint8Array(n * 4);
     V.forEach((a, i) => {
-      P.set(a.slice(0, 3), i * 3); T.set(a.slice(3, 5), i * 2);
+      P.set(a.slice(0, 3), i * 3); N.set(a.slice(3, 6), i * 3); T.set(a.slice(6, 8), i * 2); Q.set(a.slice(8, 10), i * 2);
       // burnt in patches: worst at the breaks and behind the cockpit
       const h = natRng(Math.round(a[0] * 31) * 7919 + Math.round(a[2] * 31) * 104729 + Math.round(a[1] * 31))();
-      const s = a[5] * clamp(0.16 + 0.34 * h + 0.42 * clamp01((-a[2] - 2.4) / 2.6) + (k > 1 ? 0.30 * clamp01((Math.abs(a[0]) - 2.6) / 2) : 0), 0, 0.85);
-      C[i * 3] = s; C[i * 3 + 1] = s * 0.95; C[i * 3 + 2] = s * 0.90;
+      const s = clamp(0.10 + 0.34 * h + 0.42 * clamp01((-a[2] - 2.4) / 2.6) + (k > 1 ? 0.30 * clamp01((Math.abs(a[0]) - 2.6) / 2) : 0), 0, 0.85);
+      A[i * 4] = a[10]; A[i * 4 + 1] = a[11]; A[i * 4 + 3] = Math.round(255 * (1 - s));
     });
-    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.BufferAttribute(T, 2)); g.setAttribute('color', new THREE.BufferAttribute(C, 3));
-    g.computeVertexNormals();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.BufferAttribute(T, 2));
+    g.setAttribute('aCam', new THREE.BufferAttribute(Q, 2)); g.setAttribute('aAtt', new THREE.BufferAttribute(A, 4));
     return g;
   });
-  // the same kind of material as the jets' skin, so there is no new shader to compile. It wears
-  // the parked jets' paint until the first bandit falls, and that bandit's own from then on
-  const skin = new THREE.MeshStandardMaterial({ map: su57Materials('player', 'low').body.map, vertexColors: true, roughness: 0.92, metalness: 0.05, flatShading: true });
+  const skin = JET.skin.enemy;                    // (what falls is a bandit, or a rival painted like one)
 
   // ── bodies in the air: whatever fell off something, as a mask of the pieces it still has ──
   const BODY_MAX = 18;
@@ -264,7 +257,7 @@ if (NATURE) natQuiet(() => {
       // on land the fuel goes up in one rolling ball, well over the treetops
       else for (let i = 0; i < 16; i++) puff(SOOT.roll, x + sym(3), y + 2 + 2 * rnd(), z + sym(3), b.vx * 0.22 + sym(9), 8 + 40 * (i + rnd()) / 16, b.vz * 0.22 + sym(9), (0.75 + 0.35 * rnd()) * Math.sqrt(s), y);
       site(x, y, z, under, wet ? 0.8 : 1.05);
-      boom(x, y, z);
+      boom(x, y, z, wet);
     } else if (wet) splash(x, y, z, s);
     if (!wet) {
       // it came in fast: most of the dirt flies on the way it was going
@@ -282,9 +275,9 @@ if (NATURE) natQuiet(() => {
     for (let i = 0; i < 4 * q; i++) puff(SOOT.mist, x + sym(3 * s), y + 1.5, z + sym(3 * s), sym(4), 3 * rnd(), sym(4), q, y);
   }
   /** The thud of it, by how far off it is. */
-  function boom(x, y, z) {
+  function boom(x, y, z, wet) {
     const k = 1 - camera.position.distanceTo(_e.set(x, y, z)) / 1100;
-    if (k > 0.04 && late.SFX) natQuiet(() => late.SFX.play('crash', { gain: k * k }), (rnd() * 1e9) | 0);
+    if (k > 0.04 && late.SFX) natQuiet(() => late.SFX.at(wet ? 'crashSea' : 'crash', _e, 1, k * k), (rnd() * 1e9) | 0);
   }
 
   /** FX.explosion's fire and smoke: burning fuel that rolls up into a black cloud, or water. */
@@ -332,7 +325,6 @@ if (NATURE) natQuiet(() => {
     const p = T.root.position;
     velOf(T, _e);
     _q.copy(T.root.quaternion).multiply(T.model.quaternion);
-    T.root.traverse((o) => { if (o.isMesh && o.material.map && o.material.vertexColors) skin.map = o.material.map; });
     T.root.visible = false;
     const b = launch(WHOLE, true, p.x, p.y, p.z, _e.x, _e.y + 3, _e.z, _q);
     // a missile tears it apart, a burst of gunfire more often leaves it whole, for now

@@ -18,6 +18,8 @@ function at(px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
 }
 
 const _geoCache = new Map();   // built geometry per detail level, shared by all jets
+/** NATURE: skin.js puts a function here that hangs the real shape and paint on a jet made below. */
+const DRESS = { jet: null };
 
 function buildSu57Geometry(detail) {
   const hi = detail === 'high';
@@ -149,10 +151,12 @@ function createSu57(opts = {}) {
     cap.rotation.x = Math.PI / 2; cap.position.set(0, 0.01, -5.42);
     root.add(cap);
   }
+  if (DRESS.jet) DRESS.jet(root, livery, detail);
   return root;
 }
 
 export {
+  DRESS,
   _geoCache,
   at,
   createSu57,

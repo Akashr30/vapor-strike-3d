@@ -22,6 +22,7 @@ import { _terOX, _terOZ, terMesh, terShoreGLSL } from './terrain.js';
 //   green = land 1 / sea 0; its mips are "how near is the coast"
 //   blue  = the same height between -14 and +8 only: from far off its average still crosses
 //           zero at the waterline, where red's is pulled about by the hills behind
+//   alpha = how high the land rises in front of the sun there (land.js aMat.w), for the grass
 // THE WATERLINE IS A CURVE, not the place where two meshes cut each other. A mesh of 17-unit
 // cells (68 far off) can only give a coast of straight pieces, another one every time it
 // is refined, so for the mainland the map takes the height near the shore from the field
@@ -43,20 +44,20 @@ if (NATURE && seaShore) {
     // (whatever stands higher wins: the blend keeps the greater value, no depth needed)
     const look = (near) => new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false,
       blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, uniforms: { uC: { value: C } },
-      vertexShader: `uniform vec2 uC; varying vec3 vP;
-void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); vP = vec3( w.x - uC.x, w.y, w.z - uC.y );
+      vertexShader: `attribute vec4 aMat; uniform vec2 uC; varying vec3 vP; varying float vHz;
+void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); vP = vec3( w.x - uC.x, w.y, w.z - uC.y ); vHz = aMat.w;
   gl_Position = vec4( vP.xz / ${seaShore.R.toFixed(1)}, 0.0, 1.0 ); }`,
-      fragmentShader: `uniform vec2 uC; varying vec3 vP;
+      fragmentShader: `uniform vec2 uC; varying vec3 vP; varying float vHz;
 ${near ? terShoreGLSL() : ''}
 void main() { float y = ${near ? 'terShoreY( vP.xz, uC, vP.y )' : 'vP.y'};
-  gl_FragColor = vec4( y, smoothstep( -0.7, 0.7, y ), clamp( y, -14.0, 8.0 ), 1.0 ); }` });
+  gl_FragColor = vec4( y, smoothstep( -0.7, 0.7, y ), clamp( y, -14.0, 8.0 ), vHz ); }` });
     const mat = look(false);
     const sc = new THREE.Scene(), cam = new THREE.Camera();
     sc.matrixWorldAutoUpdate = false;            // (or three would put the terrain back at the origin)
     // an empty map is deep water: a floor under everything, drawn first
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false,
       vertexShader: 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
-      fragmentShader: `void main() { gl_FragColor = vec4( ${GROUND_DEEP.toFixed(1)}, 0.0, -14.0, 1.0 ); }` }));
+      fragmentShader: `void main() { gl_FragColor = vec4( ${GROUND_DEEP.toFixed(1)}, 0.0, -14.0, 0.0 ); }` }));
     floor.renderOrder = -1;
     const ter = new THREE.Mesh(terMesh.geometry, look(true)), isl = islMeshes.map((m) => new THREE.Mesh(m.geometry, mat));
     for (const m of [floor, ter, ...isl]) { m.frustumCulled = false; m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false; sc.add(m); }

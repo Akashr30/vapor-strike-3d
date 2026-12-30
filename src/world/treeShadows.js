@@ -6,7 +6,7 @@ import { smoothstep } from '../core/math.js';
 import { FX_LOW, camera, renderer } from '../render/renderer.js';
 import { SUN_DIR } from '../render/sky.js';
 import { NATURE, natQuiet } from './nature.js';
-import { natBake } from './landArt.js';
+import { natBake, natCompile, natLater } from './landArt.js';
 import { SHM_S, SUN_U, shadowRT } from './land.js';
 import { IMP_AZ, IMP_EL, IMP_IN, TREE_GEO, TREE_TEX } from './treeArt.js';
 import { SPECIES, SP_FAR, TR_INST, TR_PICK, TR_U, treeGen } from './trees.js';
@@ -63,7 +63,7 @@ void main() {
   gl_FragColor = vec4( 1.0 );
 }` });
     const mesh = new THREE.Mesh(geo, mat), sc = new THREE.Scene(), cam = new THREE.Camera();
-    mesh.frustumCulled = false; sc.add(mesh);
+    mesh.frustumCulled = false; sc.add(mesh); natCompile(shadowRT, sc, cam);
     let auto = true;
     draw = (b) => {
       const B = BOXES[b];
@@ -121,10 +121,8 @@ void main() {
     }
   };
   // a restored context comes back empty: draw both again
-  let boot = true;
-  natQuiet(() => natBake(shadowRT, () => { renderer.clear(); if (!boot) for (const B of BOXES) B.at = -1e9, B.gen = -1; }), 0x5AAD1);
-  boot = false;
-  step(true);
+  natQuiet(() => natBake(shadowRT, () => { renderer.clear(); for (const B of BOXES) B.at = -1e9, B.gen = -1; }), 0x5AAD1);
+  natLater(() => step(true));                     // (it needs the far trees' pictures)
   registerSystem('treeShadows', 36.5, () => step(false), { always: true });
   if (G.dev) window.__SHADE = { bakes: () => bakes, BOXES, rt: shadowRT, step };
 }

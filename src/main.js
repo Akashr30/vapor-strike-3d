@@ -7,6 +7,7 @@ import './core/geometry.js';
 import './world/nature.js';
 import './render/renderer.js';
 import './render/sky.js';
+import './world/air.js';
 import './world/haze.js';
 import './world/ocean.js';
 import './world/groundShadow.js';
@@ -26,6 +27,8 @@ import './cockpit/pass.js';
 import './render/lensFlare.js';
 import './world/landArt.js';
 import './world/land.js';
+import './entities/su57/airframe.js';
+import './entities/su57/skin.js';
 import './world/world.js';
 import './world/terrain.js';
 import './world/shore.js';
@@ -41,10 +44,12 @@ import './world/ship.js';
 import './world/treeArt.js';
 import './world/trees.js';
 import './world/treeShadows.js';
+import './world/meadow.js';
 import './world/birds.js';
 import './enemies/enemies.js';
 import './enemies/waves.js';
 import './enemies/boss.js';
+import './enemies/bomber.js';
 import './combat/lockon.js';
 import './combat/missiles.js';
 import './combat/guns.js';
@@ -56,6 +61,8 @@ import './fx/soot.js';
 import './fx/crash.js';
 import './fx/burner.js';
 import './fx/wake.js';
+import './audio/bank.js';
+import './audio/mix.js';
 import './audio/sfx.js';
 import './ui/hud.js';
 import './ui/radar.js';
@@ -120,6 +127,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   35   rivers         canyon water sheet refill + flow  (RIVERS, nature layer)
 //   36   trees          forest buckets refill + grow-in   (FORESTS, nature layer)
 //   36.5 treeShadows    the trees' shadow map, when due   (TREE SHADOWS, nature layer)
+//   36.6 meadow         the grass that stands up round us  (MEADOW, nature layer)
 //   38   birds          start-screen gulls: fade, clock   (BIRDS, nature layer)
 //   40   enemies        bandit AI + wave machine          (ENEMIES)
 //   45   boss           bomber AI + turrets               (BOSS)
@@ -133,7 +141,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   81   vapor          wingtip vapour ribbon             (EFFECTS/FX)
 //   82   crash          hurt jets smoke, wrecks fall, fires burn (CRASH, nature layer)
 //   83   wake           a jet low over the sea: spray, a white track (WAKE, nature layer)
-//   85   audio          engine pitch, lock beep rate      (AUDIO/SFX)
+//   85   audio          lock beeps, warning tones, the old engine hum  (AUDIO/SFX)
 //   86   mpsend         our jet's state to the arena      (MULTIPLAYER, mp/match.js)
 //   ── the POST-CAMERA band. Everything here needs THIS frame's lens: a billboard
 //      basis, a screen-space projection, or a lens-welded overlay. ──
@@ -141,8 +149,11 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   90.5 launchcam      catapult / menu camera            (CARRIER)
 //   91   camshake       lens rattle on top of the pose    (EFFECTS/FX)
 //   91.1 cloudDeal      who is a card, who is flown into: sort, draw the near ones  (CLOUDS, nature layer)
+//   91.15 jetskin       the jets' skin: light, stick and wheels, own shadow  (JET SKIN, nature layer)
+//   91.16 bomber        the bomber's skin: where its guns aim, own shadow     (BOMBER, nature layer)
 //   91.2 soot           smoke and fire: move, sort, draw  (SOOT, nature layer)
 //   91.3 burner         engine pipes and their flames     (BURNER, nature layer)
+//   91.4 mix            what is heard from where: engines, passes, rockets (THE MIX; only with the real sounds)
 //   91.5 flare          sun lens flare                    (ATMOSPHERE)
 //   92   enemybars      billboarded health bars           (ENEMIES)
 //   95   hud            HUD, radar, warnings              (HUD)
@@ -154,7 +165,7 @@ import { OVER_LOCKOUT, SLOMO_HOLD, SLOMO_IN, SLOMO_OUT, SLOMO_SCALE, WAVE_BONUS,
 //   99.5 telemetry      session stats to the dashboard    (TELEMETRY)
 //   99.9 naturewarm     one-frame shader warm-up at boot  (NATURE, world/natureWarm.js)
 //
-// The nature layer (30.5/32.5/34.5/35/36/36.5/38/82/83/91.1/91.2/91.3/99.9) is registered only when NATURE is on (?nature=0 leaves
+// The nature layer (30.5/32.5/34.5/35/36/36.5/36.6/38/82/83/91.1/91.15/91.16/91.2/91.3/99.9) is registered only when NATURE is on (?nature=0 leaves
 // the table exactly as it was); every multiplayer system returns on its first line
 // unless a lobby or match is open.
 //

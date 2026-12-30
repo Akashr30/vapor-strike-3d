@@ -441,7 +441,7 @@ function makeHardpoint(mesh, ix) {
       if (!this.alive) return false;
       this.hp -= damage;
       this.hitT = 0.16;                              // strobes its bar white, like a bandit's
-      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('hit');
+      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('hit', hitPos || null);
       if (this.hp <= 0) { late.killTarget(this, source !== 'enemy'); return true; }
       return false;
     },
@@ -510,6 +510,7 @@ function spawnBoss(wave) {
     m.visible = true;
     b.model.add(m);                                // add() re-parents from the scene
   }
+  if (late.dressBoss) late.dressBoss(R);           // nature: its real shape (bomber.js)
   b.model.rotation.set(0, 0, 0);
   b.dying = false; b.dieT = 0; b.blastI = 0; b.vy = 0; b.det = 0; b.bank = 0; b.hullT = 0;
   b.seed = Math.random() * 100;
@@ -559,6 +560,7 @@ function detachChunk(mesh, vx, vy, vz, spin, smoke) {
   mesh.matrix.copy(mesh.matrixWorld);              // freeze the world pose, then re-root
   mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
   scene.add(mesh);                                 // add() removes it from the model group
+  if (late.burnPart) late.burnPart(mesh);
   const c = _chunkPool.pop() || { prev: new THREE.Vector3() };
   c.mesh = mesh; c.pos = mesh.position; c.prev.copy(mesh.position);
   c.vx = vx; c.vy = vy; c.vz = vz; c.t = 0;
@@ -621,7 +623,7 @@ function bossBreakup(b) {
   b.vy = -4; b.spin = rand(-0.55, 0.55);
   late.FX.shake(0.75);
   late.FX.flash('#ffb070', 0.20);
-  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('bossDeath');
+  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('bossDeath', b.root.position);
   if (typeof late.HUD !== 'undefined' && late.HUD.toast) late.HUD.toast('BOMBER GOING DOWN');
 }
 
@@ -635,7 +637,7 @@ function stepBossDeath(b, dt, t) {
     b.model.localToWorld(_bsD.set(s[1] * BOSS_K, s[2] * BOSS_K, s[3] * BOSS_K));
     late.FX.explosion(_bsD, s[4]);
     late.FX.shake(0.20);
-    if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('explosion');
+    if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('explosion', _bsD, 1.1);
   }
   // …and the airframe comes apart around them, one panel at a time. The wings go
   // OUTWARD along the hull's own X, which is what reads as "torn off".
@@ -676,7 +678,7 @@ function finishBossDeath(b) {
   late.FX.explosion(_bsD, 4.2);
   late.FX.shake(1.0);
   late.FX.flash('#ffb070', 0.34);
-  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('explosion');
+  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('explosion', _bsD, 1.6);
 
   // whatever is still bolted on becomes wreckage, so nothing simply blinks out
   const R = b.rig;

@@ -161,7 +161,7 @@ function detonateMissile(m, hit, at3) {
   _mslBoom.water = pos.y < 10;        // spray and steam instead of fire and soot
   late.FX.explosion(pos, hit ? 1.05 : 0.7, _mslBoom);
   late.FX.shake(hit ? 0.16 : 0.08);                           // §7: LIGHT shake
-  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('explosion');
+  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at(_mslBoom.water ? 'splash' : 'explosion', pos, hit ? 1 : 0.8);
 }
 
 // One missile, one frame. Split out of the system so the dev seeder can fly a

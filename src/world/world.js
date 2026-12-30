@@ -8,6 +8,7 @@ import { camera, scene } from '../render/renderer.js';
 import { C_HORIZON, SUN_DIR, rimLight, skyMat, sunLight } from '../render/sky.js';
 import { C_OPEN_DEEP, C_OPEN_LIT, C_SEA_CAP, C_SEA_DEEP, C_SEA_LIT, sea } from './ocean.js';
 import { NATURE, natNoise, natQuiet } from './nature.js';
+import { AIR } from './air.js';
 import { C_SNOW, C_SNOW_DUSK, NAT_G, NAT_SNOW_U, SUN_HX, SUN_HZ, SUN_U, landMaterial, natGround, natRot } from './land.js';
 // names an earlier module needs at run time (see core/late.js)
 provide({
@@ -66,18 +67,19 @@ const TOD_KEYS = [
   // meringue. hemiG is warm so steep terrain faces are not lit only by blue sky.
   // opD / opL are the NATURE sea's open water. seaD / seaL came out as dark on screen (4 to 10
   // of 100, looking down) as the shaded side of a bandit (5 to 10), so jets vanished in front
-  // of it. These land at about 17 to 25, toward grey at dusk: plain brightening went electric blue.
+  // of it. These land at about 25 to 40. (The last hour's look far too bright on paper: hardly any light is left
+  // by then to bring them out, and with less of it a bandit is gone again.)
   { t: 0.00, sunE: 0.2507, sunI: 2.85, hemiI: 1.25, rimI: 0.85,
     fogNear: 520, fogFar: 3400, seaRough: 0.50,
     zen: '#0f3d78', mid: '#5f9ed6', hor: '#c6d3d8', haze: '#ffdcb0', sun: '#ffe1ae',
     sunC: '#ffdcae', hemiS: '#9cc0e8', hemiG: '#3a3428', rimC: '#9cc4ff',
-    seaD: '#071b2a', seaL: '#175a78', seaC: '#dceaef', opD: '#0f2f45', opL: '#2a7c9c',
+    seaD: '#071b2a', seaL: '#175a78', seaC: '#dceaef', opD: '#122f40', opL: '#2b6880',
     cldT: '#ffffff', cldB: '#dbe6f2', islT: '#dfe6e4' },
   { t: 0.56, sunE: 0.1330, sunI: 2.50, hemiI: 1.20, rimI: 0.78,
     fogNear: 470, fogFar: 3150, seaRough: 0.46,
     zen: '#123a72', mid: '#5d8ec4', hor: '#c99a72', haze: '#ffc98a', sun: '#ffcf92',
     sunC: '#ffb877', hemiS: '#a8b6d4', hemiG: '#3a3428', rimC: '#a9b8ff',
-    seaD: '#08161f', seaL: '#255a6a', seaC: '#f2e2cc', opD: '#243e4e', opL: '#54869a',
+    seaD: '#08161f', seaL: '#255a6a', seaC: '#f2e2cc', opD: '#1c3644', opL: '#3d6c80',
     cldT: '#ffe8c6', cldB: '#bb928c', islT: '#fff2e2' },
   // DUSK IS A FLOOR, NOT A NIGHT. The sun sits on the waterline here, so it contributes
   // almost nothing to up-facing surfaces (sin 2° ≈ 0.03) and the hemisphere fill plus
@@ -91,7 +93,7 @@ const TOD_KEYS = [
     fogNear: 420, fogFar: 2900, seaRough: 0.42,
     zen: '#101d4a', mid: '#42609b', hor: '#b0703f', haze: '#ff8a3c', sun: '#ff9a52',
     sunC: '#ff9560', hemiS: '#8290c2', hemiG: '#3b3428', rimC: '#8f9cff',
-    seaD: '#111f33', seaL: '#31567a', seaC: '#a8b6cc', opD: '#404c5a', opL: '#8a9aa8',
+    seaD: '#111f33', seaL: '#31567a', seaC: '#a8b6cc', opD: '#3a586b', opL: '#75a7c3',
     cldT: '#9a92b4', cldB: '#544e6c', islT: '#bcc1da' },
 ].map((o) => ({
   t: o.t, sunE: o.sunE, sunI: o.sunI, hemiI: o.hemiI, rimI: o.rimI,
@@ -129,7 +131,8 @@ function applyTod(v) {
   scene.fog.near = lerp(a.fogNear, b.fogNear, f);
   scene.fog.far = lerp(a.fogFar, b.fogFar, f);
 
-  const e = lerp(a.sunE, b.sunE, f), ce = Math.cos(e);
+  let e = lerp(a.sunE, b.sunE, f);
+  const ce = Math.cos(e);
   SUN_DIR.set(Math.sin(SUN_AZ) * ce, Math.sin(e), Math.cos(SUN_AZ) * ce);
   sunLight.position.copy(SUN_DIR).multiplyScalar(300);
   sunLight.color.lerpColors(a.sunC, b.sunC, f);
@@ -152,6 +155,19 @@ function applyTod(v) {
   CLD_BOT.lerpColors(a.cldB, b.cldB, f);
   islMat.color.lerpColors(a.islT, b.islT, f);
   if (NATURE) {
+    // the sun, the sky and the haze are not this table's but the air's own (air.js); what the
+    // ground and the sea throw back up is a small share of what falls on them
+    const A = AIR.at(v), S = skyMat.uniforms, most = (c) => Math.max(c[0], c[1], c[2]), ce = Math.cos(A.e), sy = Math.sin(A.e);
+    e = A.e;
+    SUN_DIR.set(Math.sin(SUN_AZ) * ce, sy, Math.cos(SUN_AZ) * ce);
+    sunLight.position.copy(SUN_DIR).multiplyScalar(300);
+    sunLight.intensity = most(A.sun); sunLight.color.setRGB(A.sun[0], A.sun[1], A.sun[2]).multiplyScalar(1 / sunLight.intensity);
+    hemiLight.intensity = most(A.sky); hemiLight.color.setRGB(A.sky[0], A.sky[1], A.sky[2]).multiplyScalar(1 / hemiLight.intensity);
+    hemiLight.groundColor.setRGB((A.sun[0] * sy + A.sky[0]) * 0.080, (A.sun[1] * sy + A.sky[1]) * 0.090, (A.sun[2] * sy + A.sky[2]) * 0.080).multiplyScalar(1 / hemiLight.intensity);
+    rimLight.intensity *= 0.40; rimLight.color.copy(hemiLight.color);
+    islMat.color.setRGB(0.80, 0.82, 0.81);          // (no tint of the hour on the land: its light has the colour already)
+    S.uZenith.value.fromArray(A.zen); S.uMid.value.fromArray(A.mid); C_HORIZON.fromArray(A.hor); S.uSunHaze.value.fromArray(A.glow); S.uSun.value.copy(sunLight.color);
+    scene.background.copy(C_HORIZON); scene.fog.color.copy(C_HORIZON);
     C_OPEN_DEEP.lerpColors(a.opD, b.opD, f);
     C_OPEN_LIT.lerpColors(a.opL, b.opL, f);
     NAT_SNOW_U.value.lerpColors(C_SNOW, C_SNOW_DUSK, smoothstep(0.35, 1.0, v));

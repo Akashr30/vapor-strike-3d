@@ -6,6 +6,7 @@ import { registerSystem } from '../core/boot.js';
 import { damp, smoothstep } from '../core/math.js';
 import { FX_LOW, camera, scene } from './renderer.js';
 import { SUN_DIR } from './sky.js';
+import { NATURE } from '../world/nature.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: ATMOSPHERE — sun lens flare  (order 91.5)
@@ -46,6 +47,8 @@ const LF_EL = [
   [1.440, 0.115, 0, 1.00, 1.00, 0.60, 0.34, 0.15],
 ];
 const LF_N = LF_EL.length;
+// (the real sky glares round the sun by itself: there the lens adds only a trace)
+const LF_K = NATURE ? 0.36 : 1;
 
 // own scratch: order 91.5 runs while nothing else is mid-frame, but _v1.._v6 belong
 // to the systems above and the vapor ribbon shares this section's names
@@ -200,7 +203,7 @@ registerSystem('flare', 91.5, (dt, t, rdt) => {
     flPosA[o + 3] = cx + rx; flPosA[o + 4] = cy - ry; flPosA[o + 5] = -LF_Z;
     flPosA[o + 6] = cx + rx; flPosA[o + 7] = cy + ry; flPosA[o + 8] = -LF_Z;
     flPosA[o + 9] = cx - rx; flPosA[o + 10] = cy + ry; flPosA[o + 11] = -LF_Z;
-    const a = E[7] * _flFade, c = e * 16;
+    const a = E[7] * _flFade * LF_K, c = e * 16;
     for (let v = 0; v < 4; v++) {
       flColA[c + v * 4] = E[4]; flColA[c + v * 4 + 1] = E[5];
       flColA[c + v * 4 + 2] = E[6]; flColA[c + v * 4 + 3] = a;

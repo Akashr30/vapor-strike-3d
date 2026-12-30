@@ -9,6 +9,7 @@ import { HAZE_U, SKY_GLSL } from '../world/haze.js';
 import { cldSky } from '../world/world.js';
 import { CLOUD_LIGHT, CLOUD_TEX } from '../world/cloudArt.js';
 import { CN_MID, cloudNear } from '../world/cloudNear.js';
+import { FLAPS } from '../entities/su57/airframe.js';
 import { NAC_X } from '../entities/su57/stations.js';
 import { BOSS_K, BOSS_NAC_X, bossMats } from '../enemies/boss.js';
 import { FLAME_GLSL, MIST_GLSL } from './soot.js';
@@ -44,8 +45,8 @@ if (NATURE) natQuiet(() => {
     return { m, a, n, lo, hi };
   };
   const jetOf = (n) => [-1, 1].map((s) => nozzle(s * NAC_X, -0.04, 5.22, -s * 0.05, 0.615, 0.402, n, -0.49, 0.36));
-  const JET_HI = jetOf(14), JET_LO = jetOf(10);   // (as many petals as factory.js gives them)
-  const BOMBER = BOSS_NAC_X.map((x) => nozzle(x * BOSS_K, -2.4 * BOSS_K, 28.62 * BOSS_K, 0, 0, 2.27 * BOSS_K, 8, -0.14, 0.17));
+  const JET_HI = jetOf(FLAPS), JET_LO = JET_HI;   // (as many petals as airframe.js gives them)
+  const BOMBER = BOSS_NAC_X.map((x) => nozzle(x * BOSS_K, -2.4 * BOSS_K, 28.62 * BOSS_K, 0, 0, 2.27 * BOSS_K, 16, -0.14, 0.17));      // (petals: bomber.js)
   bossMats.glow.visible = false;                  // (the lid is in its place; the jets' own disc is black: materials.js)
 
   // ── what the two shaders share
@@ -77,7 +78,7 @@ void main() {
   vec3 w = aP.xyz + M * vP * aP.w, e = cameraPosition - aP.xyz;
   vE = e * M / aP.w; vB = aB; vN = aX.w;
   float d = length( e );
-  vHz = vec4( skyAt( -e / d ), smoothstep( uFogR.x, uFogR.y, d ) );
+  vHz = vec4( skyAt( -e / d ), hazeOf( d, uFogR ) );
   gl_Position = projectionMatrix * viewMatrix * vec4( w, 1.0 );
 }`,
     fragmentShader: `
@@ -145,7 +146,7 @@ void main() {
   vP = vec3( position.xy * W, mix( -0.25, L + 0.6, position.z ) );
   float m = 1.2 / aP.w;                           // (as near as this and its near side may be cut off by the lens)
   vIn = abs( vE.x ) < W + m && abs( vE.y ) < W + m && vE.z > -m && vE.z < L + m ? 1.0 : 0.0;
-  vHz = vec4( skyAt( -e / d ), smoothstep( uFogR.x, uFogR.y, d ) );
+  vHz = vec4( skyAt( -e / d ), hazeOf( d, uFogR ) );
   gl_Position = vShow > 0.003 ? projectionMatrix * viewMatrix * vec4( aP.xyz + M * vP * aP.w, 1.0 ) : vec4( 0.0, 0.0, 2.0, 1.0 );
 }`,
     fragmentShader: `
@@ -213,13 +214,13 @@ void main() {
   const box = new THREE.BoxGeometry(2, 2, 1).translate(0, 0, 0.5);
   const lid = new THREE.BufferGeometry();
   {
-    const N = 14, V = [0, 0, 0], I = [];
+    const N = 16, V = [0, 0, 0], I = [];           // (the bomber's; a jet has fewer, and what is over falls together)
     for (let i = 0; i <= N; i++) V.push(i, 1, 0);
     for (let i = 0; i < N; i++) I.push(0, 1 + i, 2 + i);
     // (between two petals the eye gets past the lid: a band down to their roots closes it)
     for (let i = 0; i <= N; i++) V.push(i, 2, 0);
     for (let i = 0; i < N; i++) { const a = 1 + i, b = N + 2 + i; I.push(a, b, a + 1, a + 1, b, b + 1); }
-    for (let i = 0; i < N; i += 2) { const o = V.length / 3; V.push(i, 3, 0, i + 1, 2, 0, i - 1, 2, 0); I.push(o, o + 1, o + 2); }
+    for (let i = 0; i < N; i++) { const o = V.length / 3; V.push(i, 3, 0, i + 0.5, 2, 0, i - 0.5, 2, 0); I.push(o, o + 1, o + 2); }      // (every flap runs to a point)
     lid.setAttribute('position', new THREE.BufferAttribute(new Float32Array(V), 3));
     lid.setIndex(new THREE.BufferAttribute(new Uint16Array(I), 1));
   }
@@ -299,7 +300,7 @@ void main() {
   registerSystem('burner', 91.3, (dt, t) => {
     pipes.n = behind.n = front.n = 0;
     const p = G.player, dead = G.state === 'gameover';
-    if (p.root.visible && p.model.visible) engines(p, p.model, JET_HI, p.boosting && !dead ? 1 : 0, dead ? 0 : 0.16 + 0.84 * clamp01(p.speed / 80), dt, t, 1);
+    if (p.root.visible && p.model.visible) engines(p, p.model.children[0], JET_HI, p.boosting && !dead ? 1 : 0, dead ? 0 : 0.16 + 0.84 * clamp01(p.speed / 80), dt, t, 1);
     for (const T of G.targets) {
       if (!T.alive || !T.root || !T.model || !T.root.visible) continue;
       const h = T.hp / T.maxHp, bad = h > 0.66 ? 0 : T.id & 1 ? 1 : -1, sick = h < 0.34 ? 0.95 : 0.45;      // (the side crash.js lets smoke)

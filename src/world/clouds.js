@@ -6,7 +6,9 @@ import { lerp, smoothstep } from '../core/math.js';
 import { camera, scene } from '../render/renderer.js';
 import { SUN_DIR, skyMat } from '../render/sky.js';
 import { NATURE, natHash, natNoise, natQuiet } from './nature.js';
+import { AIR } from './air.js';
 import { HAZE_U, SKY_GLSL } from './haze.js';
+import { natSoon } from './landArt.js';
 import { seaShore } from './ocean.js';
 import { NAT_CLD, SUN_U } from './land.js';
 import { cldMat, cldSky } from './world.js';
@@ -162,11 +164,10 @@ void main() {
   if ( sum.a < 0.01 * all ) discard;
   // (where no view is sure of it, it is hardly there: such scraps hung below a cloud like threads)
   vec2 t = sum.rg / sum.a; fine *= near / all; sum.a /= mix( all, asked, 0.6 );
-  // its rim: thin cloud goes first where no billow stands
-  float al = smoothstep( 0.10, 0.70, sum.a + 1.3 * fine.z * ( 1.0 - sum.a ) );
-  vec3 col = cloudCol( t, dot( vF, hzSun ), 1.0 + 1.1 * dot( fine.xy, vS.xy ) + 0.30 * fine.z, fine.z );
+  float al = cloudEdge( sum.a + 0.5 * fine.z * ( 1.0 - sum.a ) * sum.a );
+  vec3 col = cloudCol( t, dot( vF, hzSun ), 1.0 + 0.10 * dot( fine.xy, vS.xy ) + 0.04 * fine.z, fine.z );
   float d = length( vW - cameraPosition );
-  col = mix( col, skyAt( vF ), 0.90 * smoothstep( uFogR.x, uFogR.y, d ) );
+  col = hazed( col, vF, 0.94 * hazeOf( d, uFogR ) );
   // where a hillside stands in it, it thins out instead of ending along a line
   float in1 = seaIn( vW.xz );
   if ( in1 > 0.0 ) al *= mix( 1.0, smoothstep( 0.0, 46.0, vW.y - textureLod( seaGround, seaUV( vW.xz ), 2.0 ).r ), in1 );
@@ -175,7 +176,7 @@ void main() {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;                           // where the classic layer was: after opaque, before smoke
-  scene.add(mesh);
+  scene.add(mesh); natSoon(mesh);
   cldMat.visible = false;
 
   let ci = 1e9, cj = 1e9;
@@ -198,6 +199,13 @@ void main() {
     U.uSunT.value.setRGB(Math.pow(s.r, e) * g, Math.pow(s.g, e) * g, Math.pow(s.b, e) * g);
     U.uAmbT.value.copy(SKY.uMid.value).lerp(SKY.uHorizon.value, 0.45);
     U.uFogR.value.set(scene.fog.near, scene.fog.far * 1.75);
+    // (as light: a little of the day's yellow taken out, as every camera does; white is white by day)
+    const A = AIR.now, m = 0.2126 * A.sun[0] + 0.7152 * A.sun[1] + 0.0722 * A.sun[2], o = lerp(0.12, 0.55, day);
+    U.uCSun.value.setRGB(lerp(A.sun[0], m, o), lerp(A.sun[1], m, o), lerp(A.sun[2], m, o)).multiplyScalar(1 / Math.PI);
+    U.uCSky.value.setRGB(A.sky[0] * 0.92, A.sky[1] * 1.05, A.sky[2] * 0.94).multiplyScalar(1 / Math.PI);
+    // (the ice clouds, far above, are thin, and pale even at noon)
+    SKY.uHigh.value = CLOUD_TEX.uPuff.value; SKY.uHighAt.value.set(t * 0.00035, 0, 0.42, 0);
+    SKY.uHighT.value.copy(U.uSunT.value).lerp(U.uAmbT.value, 0.25);
 
     // ── its shade: the NAT_CLD shadows nearest to the ground the camera looks at. Under a
     // low sun a shadow lands far down-sun of its cloud, so the choice is by where it falls

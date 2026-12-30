@@ -5,7 +5,7 @@ import { G } from '../core/boot.js';
 import { clamp01, lerp, smoothstep } from '../core/math.js';
 import { renderer } from '../render/renderer.js';
 import { NATURE, natQuiet, natRng } from './nature.js';
-import { natBake } from './landArt.js';
+import { natBake, natCompile } from './landArt.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: TREE ART — what a tree looks like, near and far (NATURE only)
@@ -18,8 +18,9 @@ import { natBake } from './landArt.js';
 //  2. THE MODELS: a real skeleton (trunk, limbs) carrying some seventy cards of that
 //     sheet. What makes a heap of flat cards read as a crown is the SHADING NORMAL: a
 //     card is lit as part of the round clump of leaves it belongs to, not as the plane
-//     it is, and darkened by how deep inside the crown it sits. A dark core in the
-//     middle keeps daylight from showing straight through.
+//     it is, and darkened by how deep inside the crown it sits; on top of that every leaf
+//     tilts its own way (cardTilt). A dark core in the middle keeps daylight from showing
+//     straight through. Bushes, reeds, boulders and tufts of grass are made here as well.
 //  3. THE FAR TREES: each model photographed from 8 sides × 4 heights into two 2048²
 //     atlases (colour, and surface normal, so a far tree is lit like a near one). One
 //     far tree is then a single upright card, and thousands of them cost next to nothing.
@@ -38,6 +39,11 @@ const TREE_TEX = { uLeaf: { value: null }, uImpC: { value: null }, uImpN: { valu
   uImpE: { value: [] } };                        // per variant: half width, half height, centre height
 const TREE_GEO = {};                             // name → BufferGeometry
 
+/** A tilt read from the leaf sheet (its own x and y), as a direction: along the card as it lies at this pixel. */
+const CARD_GLSL = `vec3 cardTilt( vec3 p, vec2 u, vec2 t ) {
+  vec3 a = dFdx( p ), b = dFdy( p ); vec2 c = dFdx( u ), d = dFdy( u ); float s = c.x * d.y - d.x * c.y < 0.0 ? -1.0 : 1.0;
+  return ( normalize( ( a * d.y - b * c.y ) * s + 1e-6 ) * t.x + normalize( ( b * c.x - a * d.x ) * s + 1e-6 ) * t.y );
+}`;
 // ─────────────────────── 1. the leaf sheet ───────────────────────
 const LEAF_FRAG = `
 varying vec2 vUv; varying vec4 vT;
@@ -49,12 +55,13 @@ void main() {
   float t = vUv.y * 0.5 + 0.5, w = 1.0, tone = vT.x; vec2 n = vT.yz;
   if ( vT.w < 0.5 ) {                            // a leaf: broad below the middle, pointed
     w = sin( 3.14159 * pow( t, 0.72 ) );
-    tone *= mix( 0.80, 1.06, smoothstep( 0.02, 0.30, abs( vUv.x ) ) );   // the midrib
-    n.x += vUv.x * 0.30;
+    tone *= mix( 0.90, 1.03, smoothstep( 0.02, 0.30, abs( vUv.x ) ) );   // the midrib
+    n.x += vUv.x * 0.16;
   } else if ( vT.w < 1.5 ) w = smoothstep( 1.02, 0.55, t );              // a needle, a blade
   else if ( vT.w > 2.5 ) {                       // bark
-    vec2 p = vUv * vec2( 9.0, 2.2 ); float a = vn( p + 0.6 * vn( p * 0.7 + 9.0 ) ), b = vn( p * vec2( 2.7, 2.0 ) + 4.0 );
-    tone = 0.30 + 0.50 * a + 0.28 * b; n = vec2( vn( p + vec2( 0.25, 0.0 ) ) - vn( p - vec2( 0.25, 0.0 ) ), 0.0 ) * 1.4;
+    // ridges that part and meet again, with dark furrows between them
+    vec2 p = vUv * vec2( 15.0, 4.5 ); p.x += 1.3 * vn( p * vec2( 0.35, 0.9 ) ); float a = vn( p + 0.6 * vn( p * 0.7 + 9.0 ) ), b = vn( p * vec2( 3.1, 3.4 ) + 4.0 );
+    tone = 0.14 + 0.62 * smoothstep( 0.18, 0.62, a ) + 0.30 * b; n = vec2( vn( p + vec2( 0.25, 0.0 ) ) - vn( p - vec2( 0.25, 0.0 ) ), 0.0 ) * 1.4;
   }
   float a = clamp( ( w - abs( vUv.x ) ) / max( fwidth( vUv.x ), 1e-4 ) + 0.5, 0.0, 1.0 );
   if ( a <= 0.0 ) discard;
@@ -73,31 +80,39 @@ function leafSheet() {
     }
     ix.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
   };
-  // a spray of leaves: a ragged round clump, the lower leaves dark, the upper ones lit
-  for (let i = 0; i < 190; i++) {
-    const a = rnd() * TAU, lobe = 0.70 + 0.13 * Math.sin(a * 3 + 1) + 0.10 * Math.sin(a * 5 + 2.4);
-    const r = Math.sqrt(rnd()) * lobe, k = i / 190, dir = a + (rnd() - 0.5) * 2.3, tl = rnd() * 0.6;
-    const len = 0.17 + 0.10 * rnd();
-    quad(T_SPRAY, Math.cos(a) * r, Math.sin(a) * r, dir, len, len * (0.22 + 0.08 * rnd()),
-      0.30 + 0.42 * k + 0.26 * rnd(), Math.cos(dir) * tl + Math.cos(a) * 0.25, Math.sin(dir) * tl + Math.sin(a) * 0.25, 0);
-  }
-  // a fir bough: a stem, side shoots shortening to the tip, needles along every shoot
-  const shoot = (x, y, a, len, t0) => {
-    const n = Math.max(4, Math.round(len / 0.026));
-    for (let k = 0; k <= n; k++) {
-      const s = k / n, px = x + Math.cos(a) * len * s, py = y + Math.sin(a) * len * s;
-      for (const sd of [-1, 1]) {
-        const na = a + sd * (0.75 + 0.35 * rnd()) * (1 - 0.5 * s), l = 0.080 + 0.035 * rnd();
-        quad(T_BOUGH, px, py, na, l, 0.0085, t0 + 0.32 * s + 0.22 * rnd(), Math.cos(na) * 0.35, Math.sin(na) * 0.35, 1);
-      }
+  // a spray of leaves: a dozen twigs, each a small dome of its own: dark leaves deep in it, bright ones on
+  // top, and tilted outward, so that the sun has a side of every twig to shine on. (One even heap of
+  // leaves averages out to a flat green card from a little way off; this does not)
+  for (let c = 0; c < 15; c++) {
+    const ca = c * 2.39996 + rnd() * 0.8, cr = c === 14 ? 0.10 : (0.30 + 0.42 * Math.sqrt(rnd())), cx = Math.cos(ca) * cr, cy = Math.sin(ca) * cr, R = 0.21 + 0.10 * rnd(), lift = 0.86 + 0.28 * rnd();
+    for (let i = 0; i < 62; i++) {
+      const k = i / 62, a = rnd() * TAU, q = Math.sqrt(rnd()) * (k < 0.36 ? 1.12 : lerp(1.02, 0.50, (k - 0.36) / 0.64)), dir = a + (rnd() - 0.5) * 2.4;
+      const len = 0.070 + 0.052 * rnd(), tl = 0.25 * rnd();
+      quad(T_SPRAY, Math.max(-0.92, Math.min(0.92, cx + Math.cos(a) * q * R)), Math.max(-0.92, Math.min(0.92, cy + Math.sin(a) * q * R)), dir, len, len * (0.24 + 0.10 * rnd()),
+        (k < 0.36 ? 0.10 + 0.16 * rnd() : 0.34 + 0.36 * (k - 0.36) / 0.64 + 0.30 * rnd()) * lift, Math.cos(dir) * tl + Math.cos(a) * q * 0.72, Math.sin(dir) * tl + Math.sin(a) * q * 0.72, 0);
     }
-    quad(T_BOUGH, x, y, a, len, 0.010, t0 * 0.5, 0, 0, 2);
-  };
-  for (let k = 0; k < 17; k++) {
-    const s = k / 17, x = -0.94 + 1.72 * s, l = (0.80 * Math.pow(1 - s, 0.75) + 0.10) * (0.85 + 0.3 * rnd());
-    for (const sd of [-1, 1]) shoot(x, 0, sd * (0.98 - 0.22 * s + 0.12 * rnd()), Math.min(l, 0.86), 0.28 + 0.12 * rnd());
   }
-  shoot(-0.98, 0, 0, 1.86, 0.40);
+  // a fir bough: a stem, side shoots shortening to the tip, twigs on the longer ones, all of it full of
+  // fine needles, and none of it regular: some shoots are missing, some hang
+  const shoot = (x, y, a, len, t0, twigs) => {
+    const n = Math.max(4, Math.round(len / 0.017)), bend = (rnd() - 0.5) * 0.7;
+    let px = x, py = y, q = a;
+    for (let k = 0; k <= n; k++) {
+      const s = k / n;
+      for (const sd of [-1, 1]) {
+        const na = q + sd * (0.62 + 0.40 * rnd()) * (1 - 0.45 * s), l = (0.050 + 0.030 * rnd()) * (1 - 0.35 * s);
+        quad(T_BOUGH, px, py, na, l, 0.0058, t0 + 0.34 * s + 0.26 * rnd(), Math.cos(na) * 0.35, Math.sin(na) * 0.35, 1);
+      }
+      if (twigs && k > 3 && k < n - 3 && k % 6 === 3) shoot(px, py, q + (k % 12 === 3 ? 1 : -1) * (0.62 + 0.25 * rnd()), len * (0.42 - 0.26 * s), t0 + 0.05, false);
+      px += Math.cos(q) * len / n; py += Math.sin(q) * len / n; q += bend / n;
+    }
+    quad(T_BOUGH, x, y, a + bend * 0.4, len * 0.9, 0.007, t0 * 0.5, 0, 0, 2);
+  };
+  for (let k = 0; k < 19; k++) {
+    const s = k / 19, x = -0.94 + 1.74 * s, l = (0.80 * Math.pow(1 - s, 0.75) + 0.10) * (0.62 + 0.55 * rnd());
+    for (const sd of [-1, 1]) if (rnd() > 0.14) shoot(x + 0.04 * (rnd() - 0.5), 0, sd * (0.92 - 0.24 * s + 0.26 * (rnd() - 0.5)), Math.min(l, 0.88), 0.24 + 0.16 * rnd(), l > 0.38);
+  }
+  shoot(-0.98, 0, 0, 1.86, 0.40, false);
   // a palm frond: long leaflets off one rib
   for (let k = 0; k < 46; k++) {
     const s = k / 46, x = -0.92 + 1.80 * s, l = 0.86 * Math.pow(Math.sin(Math.PI * (0.10 + 0.86 * s)), 0.7);
@@ -109,9 +124,21 @@ function leafSheet() {
   quad(T_FROND, -0.99, 0, 0, 1.94, 0.018, 0.75, 0, 0, 2);
   // bark fills the left half of the last tile, a tuft of grass the right
   quad(T_BARK, -0.5, -1.04, Math.PI / 2, 2.08, 0.54, 0.6, 0, 0, 3);
-  for (let k = 0; k < 34; k++) {
-    const x = 0.52 + (rnd() - 0.5) * 0.50, a = Math.PI / 2 - (x - 0.52) * 0.7 + (rnd() - 0.5) * 0.42;
-    quad(T_BARK, x, -0.98, a, 1.05 + 0.85 * rnd(), 0.026, 0.34 + 0.40 * (k / 34) + 0.2 * rnd(), Math.cos(a) * 0.4, 0.1, 1);
+  // (each blade rises, leans out and hangs over at its tip: a strip of short pieces, thinner and thinner)
+  for (let k = 0; k < 110; k++) {
+    const f = 0.62 * (rnd() + rnd() - 1) + 0.38 * (2 * rnd() - 1), back = 1 - k / 110, q = rnd(), len = (0.42 + 1.42 * q * q) * (1 - 0.35 * f * f), w0 = 0.0065 + 0.0065 * rnd();
+    let x = 0.52 + f * 0.36, y = -0.99, a = Math.PI / 2 - f * 0.26 + (rnd() - 0.5) * 0.62;
+    const bend = (rnd() < 0.5 + 0.35 * f ? -1 : 1) * (0.10 + 1.15 * rnd() * rnd()), n = 7, i0 = pos.length / 3, dry = rnd();
+    for (let j = 0; j <= n; j++) {
+      const s = j / n, w = w0 * (1 - 0.93 * s * s), nx = -Math.sin(a), ny = Math.cos(a);
+      for (const sd of [-1, 1]) {
+        const px = Math.min(0.99, Math.max(0.06, x + nx * w * sd)), py = Math.min(0.99, y + ny * w * sd);
+        pos.push(0.5 + px * 0.482, 0.5 + py * 0.482, 0); uv.push(sd * 0.6, s * 2 - 1);
+        tt.push((0.40 + 0.34 * s + 0.26 * dry) * (1 - 0.30 * back), nx * sd * 0.18 + Math.cos(a) * 0.35, 0.12, 2);
+      }
+      if (j) { const q = i0 + j * 2; ix.push(q - 2, q - 1, q, q - 1, q + 1, q); }
+      x += Math.cos(a) * len / n; y += Math.sin(a) * len / n; a += bend * (0.4 + 1.2 * s) / n;
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -127,6 +154,7 @@ function leafSheet() {
   const rt = new THREE.WebGLRenderTarget(1024, 1024, { depthBuffer: false, generateMipmaps: true,
     minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 });
   const cam = new THREE.Camera();
+  natCompile(rt, sc, cam);
   natBake(rt, () => { sc.background = null; renderer.setClearColor(0x808080, 0); renderer.render(sc, cam); });
   TREE_TEX.uLeaf.value = rt.texture;
 }
@@ -200,7 +228,8 @@ function gEnd() {
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7);
   return g;
 }
-const C_BARK = new THREE.Color('#6b5a47'), C_BARK_FIR = new THREE.Color('#67503d'), C_BARK_DEAD = new THREE.Color('#7e766a');
+const C_WHITE = new THREE.Color(1, 1, 1);
+const C_BARK = new THREE.Color('#645c52'), C_BARK_FIR = new THREE.Color('#5d5147'), C_BARK_DEAD = new THREE.Color('#7e766a');
 const C_LEAF = new THREE.Color('#5d7036'), C_LEAF_TOP = new THREE.Color('#728141');
 const C_FIR = new THREE.Color('#3f5a41'), C_FIR_TIP = new THREE.Color('#587350');
 const C_PINE = new THREE.Color('#4e643d'), C_PINE_TIP = new THREE.Color('#6b7c4e');
@@ -218,8 +247,8 @@ function geoBroad(o) {
   for (let i = 0; i < o.puffs; i++) {
     // a golden-angle spread over the crown's shell: ragged, but round from every side
     const h = 0.55 - 1.25 * ((i + 0.5) / o.puffs), a = i * 2.39996 + rnd() * 0.7, q = Math.sqrt(Math.max(0.05, 1 - h * h));
-    const f = 0.60 + 0.16 * rnd();
-    puffs.push([Math.cos(a) * q * rx * f, cy + h * ry * 0.80, Math.sin(a) * q * rx * f, (0.145 + 0.06 * rnd()) * (o.pr || 1)]);
+    const f = 0.54 + 0.32 * rnd();
+    puffs.push([Math.cos(a) * q * rx * f, cy + h * ry * 0.82 + 0.05 * (rnd() - 0.5), Math.sin(a) * q * rx * f, (0.108 + 0.088 * rnd()) * (o.pr || 1)]);
   }
   gLimb(6, [[0, -0.15, 0, 0.052], [0.004, 0.02, 0, 0.036], [0.012, cy * 0.5, 0.008, 0.026], [0.02, cy * 0.95, 0.01, 0.015]], C_BARK, 0.75, 0.55);
   for (let i = 1; i < puffs.length; i += 3) {
@@ -319,16 +348,19 @@ function geoPalm() {
 
 function geoBush() {
   gStart();
-  const rnd = natRng(0xB054);
-  gCore([0, 0.30, 0], 0.36, 0.33, C_SCRUB, 0.15);
-  for (let k = 0; k < 17; k++) {
-    const h = 0.98 - 1.25 * (k + 0.5) / 17, a = k * 2.39996, q = Math.sqrt(Math.max(0, 1 - h * h)), d = [Math.cos(a) * q, h, Math.sin(a) * q];
-    const m = unit([d[0] + (rnd() - 0.5), d[1] + (rnd() - 0.5) * 0.8, d[2] + (rnd() - 0.5)]);
-    const r = unit(cross(m, [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5])), u = cross(m, r), s = 0.25 + 0.10 * rnd();
-    gCard([d[0] * 0.36, 0.28 + d[1] * 0.42, d[2] * 0.36], r.map((v) => v * s), u.map((v) => v * s), T_SPRAY, C_SCRUB, (x, y, z) => {
-      _s[0] = x * 1.9; _s[1] = (y - 0.2) * 1.7 + 0.15; _s[2] = z * 1.9; _s[3] = lerp(0.35, 1, smoothstep(0.0, 0.72, y));
-    });
-  }
+  const rnd = natRng(0xB05B), lumps = [[0.02, 0.34, 0.0, 0.34], [0.30, 0.20, 0.10, 0.25], [-0.24, 0.24, 0.20, 0.26], [-0.10, 0.17, -0.32, 0.23], [0.12, 0.56, -0.06, 0.20]];
+  gCore([0, 0.22, 0], 0.34, 0.26, C_SCRUB, 0.14);
+  lumps.forEach((p, j) => {
+    const n = j === 0 ? 7 : 5;
+    for (let k = 0; k < n; k++) {
+      const h = 0.95 - 1.35 * (k + 0.5) / n, a = k * 2.39996 + j * 1.3 + rnd(), q = Math.sqrt(Math.max(0, 1 - h * h)), d = [Math.cos(a) * q, h, Math.sin(a) * q];
+      const m = unit([d[0] + (rnd() - 0.5) * 1.2, d[1] + (rnd() - 0.5) * 0.9, d[2] + (rnd() - 0.5) * 1.2]);
+      const r = unit(cross(m, [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5])), u = cross(m, r), s = p[3] * (0.80 + 0.45 * rnd());
+      gCard([p[0] + d[0] * p[3] * 0.55, Math.max(0.05, p[1] + d[1] * p[3] * 0.55), p[2] + d[2] * p[3] * 0.55], r.map((v) => v * s), u.map((v) => v * s), T_SPRAY, C_SCRUB, (x, y, z) => {
+        _s[0] = x * 1.0 + (x - p[0]) * 1.8; _s[1] = (y - 0.15) * 0.8 + (y - p[1]) * 1.6 + 0.25; _s[2] = z * 1.0 + (z - p[2]) * 1.8; _s[3] = lerp(0.40, 1.04, smoothstep(0.0, 0.62, y));
+      });
+    }
+  });
   return gEnd();
 }
 
@@ -351,6 +383,18 @@ function geoReed() {
     gCard([ox, 0.42, oz], [Math.cos(a) * w, 0, Math.sin(a) * w], [0, 0.56, 0], T_GRASS, C_GRASS, (x, y) => { _s[0] = 0; _s[1] = 1; _s[2] = 0.2; _s[3] = lerp(0.35, 1, clamp01(y)); });
   }
   return gEnd();
+}
+
+/** A tuft of meadow grass (meadow.js): three cards leaning out from one foot, 1 high and about 1 wide. */
+function geoTuft() {
+  gStart();
+  for (let k = 0; k < 3; k++) {
+    const a = k * TAU / 3 + 0.2, c = Math.cos(a), s = Math.sin(a), w = 0.56 + 0.06 * k;
+    gCard([c * 0.24, 0.47, s * 0.24], [-s * w, 0, c * w], [c * 0.20, 0.53, s * 0.20], T_GRASS, C_WHITE, (x, y) => { _s[0] = c * 0.8; _s[1] = 0.6; _s[2] = s * 0.8; _s[3] = lerp(0.92, 1.75, clamp01(y)); }, 1);
+  }
+  const g = gEnd(), q = g.attributes.aCol;
+  for (let i = 0; i < q.count; i++) q.setW(i, g.attributes.position.getY(i) > 0.5 ? 1 : 0);      // (what sways: the top)
+  return g;
 }
 
 /** A boulder: a ball cut by a handful of planes, worn round, a third of it in the ground. */
@@ -386,7 +430,7 @@ function farAtlas(list) {
   const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide,
     uniforms: { uLeaf: TREE_TEX.uLeaf, uB: { value: new THREE.Vector2() }, uE: { value: new THREE.Vector3() }, uMode: { value: 0 } },
     vertexShader: `attribute vec4 aCol; uniform vec2 uB; uniform vec3 uE;
-varying vec2 vUv, vQ; varying vec4 vCol; varying vec3 vN, vR, vUp;
+varying vec2 vUv, vQ; varying vec4 vCol; varying vec3 vN, vP;
 const float EL[4] = float[4]( ${IMP_ELS.map((e) => e.toFixed(5)).join(', ')} );
 void main() {
   float a = float( gl_InstanceID % ${IMP_AZ} ) * ${(TAU / IMP_AZ).toFixed(6)}, e = EL[ gl_InstanceID / ${IMP_AZ} ];
@@ -395,14 +439,15 @@ void main() {
   vec2 q = vec2( dot( p, R ) / uE.x, dot( p, Up ) / uE.y );
   vQ = q; q *= ${IMP_IN.toFixed(3)};
   vec2 t = ( uB + vec2( float( gl_InstanceID % ${IMP_AZ} ), float( gl_InstanceID / ${IMP_AZ} ) ) + 0.5 + 0.5 * q ) / 16.0;
-  vUv = uv; vCol = aCol; vN = normal; vR = R; vUp = Up;
+  vUv = uv; vCol = aCol; vN = normal; vP = p;
   gl_Position = vec4( t * 2.0 - 1.0, -dot( p, V ) * 0.4, 1.0 );
 }`,
-    fragmentShader: `uniform sampler2D uLeaf; uniform int uMode; varying vec2 vUv, vQ; varying vec4 vCol; varying vec3 vN, vR, vUp;
+    fragmentShader: `uniform sampler2D uLeaf; uniform int uMode; varying vec2 vUv, vQ; varying vec4 vCol; varying vec3 vN, vP;
+${CARD_GLSL}
 void main() {
-  vec4 t = texture2D( uLeaf, vUv );
+  vec4 t = texture2D( uLeaf, vUv ); t.xyz /= max( t.a, 0.02 );
   if ( t.a < 0.42 || max( abs( vQ.x ), abs( vQ.y ) ) > 1.0 ) discard;
-  vec3 n = normalize( normalize( vN ) + ( vR * ( t.x - 0.5 ) + vUp * ( t.y - 0.5 ) ) * 0.9 );
+  vec3 n = normalize( normalize( vN ) + cardTilt( vP, vUv, t.xy - 0.5 ) * 1.25 );
   gl_FragColor = uMode == 0 ? vec4( sqrt( clamp( vCol.rgb * ( 0.22 + 1.25 * t.z ), 0.0, 1.0 ) ), 1.0 ) : vec4( n * 0.5 + 0.5, 1.0 );
 }` });
   const sc = new THREE.Scene(), cam = new THREE.Camera(), ms = [];
@@ -426,6 +471,7 @@ void main() {
   for (const mode of [0, 1]) {
     const rt = new THREE.WebGLRenderTarget(2048, 2048, { generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    if (!mode) natCompile(rt, sc, cam);
     natBake(rt, () => {
       const auto = renderer.autoClear;
       renderer.clear(); renderer.autoClear = false;
@@ -443,11 +489,11 @@ void main() {
 if (NATURE) natQuiet(() => {
   leafSheet();
   const A = TREE_GEO;
-  A.broad = geoBroad({ seed: 0xB1, cy: 0.63, rx: 0.48, ry: 0.36, puffs: 12, cards: 8 });
-  A.broad2 = geoBroad({ seed: 0xB2, cy: 0.60, rx: 0.44, ry: 0.40, puffs: 10, cards: 8, pr: 1.12 });
+  A.broad = geoBroad({ seed: 0xB1, cy: 0.63, rx: 0.48, ry: 0.36, puffs: 16, cards: 8 });
+  A.broad2 = geoBroad({ seed: 0xB2, cy: 0.60, rx: 0.44, ry: 0.41, puffs: 14, cards: 8, pr: 1.08 });
   A.conifer = geoConifer({ seed: 0xC1, y0: 0.09, r: 0.36, pw: 0.92, whorls: 15, n0: 7, droop: 0.42, col: C_FIR, tip: C_FIR_TIP });
   A.conifer2 = geoConifer({ seed: 0xC2, y0: 0.24, r: 0.36, pw: 0.62, whorls: 11, n0: 6, droop: 0.10, gap: 0.14, wid: 0.52, col: C_PINE, tip: C_PINE_TIP });
-  A.palm = geoPalm(); A.bush = geoBush(); A.snag = geoSnag(); A.reed = geoReed(); A.rock = geoRock();
+  A.palm = geoPalm(); A.bush = geoBush(); A.snag = geoSnag(); A.reed = geoReed(); A.rock = geoRock(); A.tuft = geoTuft();
   farAtlas([A.broad, A.broad2, A.conifer, A.conifer2, A.palm, A.snag, A.bush]);
   // the far trees' own card: (−1..1)², stretched and turned by the shader
   const q = new THREE.BufferGeometry();
@@ -458,6 +504,7 @@ if (NATURE) natQuiet(() => {
 if (NATURE && G.dev) window.__TREEART = { tex: TREE_TEX, geo: TREE_GEO };
 
 export {
+  CARD_GLSL,
   IMP_AZ,
   IMP_BROAD,
   IMP_BROAD2,

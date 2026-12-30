@@ -17,6 +17,7 @@ provide({
   get emit() { return emit; },
   get fxFire() { return fxFire; },
   get fxSmoke() { return fxSmoke; },
+  get fxLight() { return fxLight; },
 });
 
 // ══════════════════════════════════════════════════════════════

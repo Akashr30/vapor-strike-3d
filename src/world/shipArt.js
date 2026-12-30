@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { clamp01, lerp } from '../core/math.js';
 import { renderer } from '../render/renderer.js';
 import { NATURE, natQuiet, natRng } from './nature.js';
-import { natBake } from './landArt.js';
+import { natBake, natCompile } from './landArt.js';
 import { CV_CAT_X, CV_CAT_Z0, CV_CAT_Z1, CV_DECK_PLAN, CV_DECK_Y, CV_HULL_PLAN, CV_PARKED } from './carrier.js';
 
 // ══════════════════════════════════════════════════════════════
@@ -478,6 +478,7 @@ if (NATURE) natQuiet(() => {
   const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
   const copy = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { uT: { value: tmp.texture } }, vertexShader: 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
     fragmentShader: 'uniform sampler2D uT; void main() { gl_FragColor = texelFetch( uT, ivec2( gl_FragCoord.xy ), 0 ); }' });
+  natCompile(rt, [mat, copy]);
   natBake(rt, () => {
     renderer.setRenderTarget(tmp); const keep = renderer.autoClear;
     m.material = mat; m.geometry = base; mat.uniforms.uA.value = 1; renderer.render(sc, cam);

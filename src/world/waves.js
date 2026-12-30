@@ -6,6 +6,7 @@ import { camera, scene } from '../render/renderer.js';
 import { rimLight, skyMat, sunLight } from '../render/sky.js';
 import { NATURE, natQuiet } from './nature.js';
 import { HAZE_U, SKY_GLSL } from './haze.js';
+import { natSoon } from './landArt.js';
 import { C_OPEN_DEEP, C_OPEN_LIT, C_SEA_CAP, SEA_A, SEA_F, sea, seaShore } from './ocean.js';
 import { CLOUD_GLSL, NOISE_GLSL, SUN_U } from './land.js';
 import { CHOP_SLOPE, CHOP_T, SEA_TEX, WIND_SLOPE, WIND_T } from './seaArt.js';
@@ -231,7 +232,7 @@ void main() {
   vec2 sh = normalize( uNatSun.xz + vec2( 1e-5, 0.0 ) );
   // (how much a wave's two sides differ: less under a low sun, whose light comes from all round;
   //  water this light looked like crumpled cloth with more)
-  float tilt = 0.80 + 0.55 * smoothstep( 0.03, 0.24, uNatSun.y );
+  float tilt = 0.55 + 0.25 * smoothstep( 0.03, 0.24, uNatSun.y );
   vec3 water = mix( openDeep, openLit, 0.43 + 0.10 * crest ) * clamp( 1.0 - tilt * dot( s, sh ), 0.40, 1.8 );
   float back = max( dot( -vh, sh ), 0.0 );
   water += openLit * vec3( 0.33, 0.63, 0.48 ) * ( crest * crest * ( 0.08 + 1.0 * back * back * back * sun ) * ( 1.0 - 0.7 * nv ) );
@@ -327,7 +328,7 @@ void main() {
   col = mix( col, seaOut( seaCap * light * ( 1.15 + 0.5 * fine ) * clamp( 1.0 - 2.2 * dot( s, sh ), 0.55, 1.6 ) ), foam );
   al = max( al, foam ) * edge;
   // ── and the haze: what lies far off turns into the sky behind it
-  col = mix( col, skyAt( -V ), smoothstep( uFogR.x, uFogR.y, vCd.y ) );
+  col = hazed( col, -V, hazeOf( vCd.y, uFogR ) );
   gl_FragColor = vec4( col, al );
 }`;
 
@@ -353,6 +354,7 @@ void main() {
   sea.geometry = geo;
   sea.material = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT, fragmentShader: FRAG, transparent: true });
   sea.renderOrder = -5;                           // blended over the land, before any effect
+  natSoon(sea);
 
   const hemi = scene.children.find((o) => o.isHemisphereLight), frac = (v) => v - Math.floor(v);
   seaShore.step = (t) => {

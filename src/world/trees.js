@@ -6,13 +6,13 @@ import { clamp01, lerp, smoothstep } from '../core/math.js';
 import { FX_LOW, camera, renderer, scene } from '../render/renderer.js';
 import { FOREST_E1, NATURE, TREELINE, forestDensity, forestGlade, natHash, natNoiseRot, natQuiet } from './nature.js';
 import { HAZE_U } from './haze.js';
-import { LAND_TEX } from './landArt.js';
+import { LAND_TEX, natSoon } from './landArt.js';
 import { SUN_GLSL, SUN_U, sunLitLoop } from './land.js';
 import { ISL_N, ISL_VIS, islHorizon, islMat, islRenderedY, islSlopeAt, islands } from './world.js';
 import { TER_C, TER_CC, TER_FADE0, TER_NI, TER_NO, TER_R, _terOX, _terOZ, terGorge, terHorizon, terRenderedY, terSlopeAt, terrainElev } from './terrain.js';
 import { RV_LEVEL, rvMesh } from './rivers.js';
 import { carrier } from './carrier.js';
-import { IMP_AZ, IMP_BROAD, IMP_BROAD2, IMP_BUSH, IMP_CON, IMP_CON2, IMP_EL, IMP_IN, IMP_N, IMP_PALM, IMP_SNAG, TREE_GEO, TREE_TEX } from './treeArt.js';
+import { CARD_GLSL, IMP_AZ, IMP_BROAD, IMP_BROAD2, IMP_BUSH, IMP_CON, IMP_CON2, IMP_EL, IMP_IN, IMP_N, IMP_PALM, IMP_SNAG, TREE_GEO, TREE_TEX } from './treeArt.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: FORESTS — stands of trees, river banks and rocks  (order 36)
@@ -227,7 +227,8 @@ vec3 trP, objectNormal;
 #endif
   trP = p + aA.xyz;
   vTrF = vec4( trA, trL, trSun( trP + uNatSun * 1.3 ), aCol.a );
-  vTrC = aC.rgb * aCol.rgb;
+  // (the tint is the leaves': an autumn crown does not stand on a red trunk)
+  vTrC = mix( vec3( dot( aC.rgb, vec3( 0.333 ) ) ), aC.rgb, aCol.a ) * aCol.rgb;
 }
 #endif`;
 const TR_POS = `#include <project_vertex>
@@ -254,6 +255,7 @@ varying vec3 vTrO, vTrM;
 varying vec2 vTrU;
 #endif
 float trCov;
+${CARD_GLSL}
 ${TR_PICK}`;
 // how much of the tree is there: its outer fade, times its side of the near/far swap. The
 // far card is all there before the model starts to go, so no swap ever opens a hole. With
@@ -298,6 +300,7 @@ vec3 trNv;
   trCov = 1.0;
 #else
   vec4 t = texture2D( uLeaf, vTrU );
+  t.xyz /= max( t.a, 0.02 );                     // (the sheet is empty, black, round a leaf: without this every leaf has a dark outline)
   vec2 d = max( abs( dFdx( vTrU ) ), abs( dFdy( vTrU ) ) );
   // a leaf far off is smaller than a texel's average says: keep the crown closed
   float a = t.a * ( 1.0 + 0.20 * max( log2( max( d.x, d.y ) * 1024.0 ), 0.0 ) );
@@ -307,7 +310,7 @@ vec3 trNv;
   trCov = smoothstep( 0.26, 0.70, a );
   if ( trCov <= 0.02 ) discard;
   diffuseColor.rgb *= vTrC * ( 0.22 + 1.25 * t.z );
-  trNv = normalize( normalize( vNormal ) + vec3( t.xy - 0.5, 0.0 ) * 0.9 );
+  trNv = normalize( normalize( vNormal ) + cardTilt( -vViewPosition, vTrU, t.xy - 0.5 ) * 1.25 );
 #endif
 #ifdef TR_A2C
   if ( trK < 1.0 ) { trCov = trCov * trK + ( trB - 0.5 ) * 0.25; if ( trCov <= 0.0 ) discard; }
@@ -325,7 +328,8 @@ void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryP
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Leaf`;
-function treeMaterial(role) {
+/** `own`: another way to place the plant, for meadow.js: its own { name, uniforms, pars, vert, pos } in the vertex shader. */
+function treeMaterial(role, own = null) {
   const m = new THREE.MeshLambertMaterial({ side: role === ROLE_ROCK ? THREE.FrontSide : THREE.DoubleSide });
   m.defines = { TR_ROLE: role };
   if (TR_MSAA && role !== ROLE_ROCK) {
@@ -338,22 +342,23 @@ function treeMaterial(role) {
     m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = THREE.OneFactor;
   }
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, HAZE_U, TR_U, TREE_TEX, SUN_U, { uRock: LAND_TEX.uRock });
+    Object.assign(sh.uniforms, HAZE_U, TR_U, TREE_TEX, SUN_U, { uRock: LAND_TEX.uRock }, own ? own.uniforms : null);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>' + TR_VERT_PARS)
-      .replace('#include <beginnormal_vertex>', TR_VERT)
+      .replace('#include <common>', '#include <common>' + (own ? own.pars : TR_VERT_PARS))
+      .replace('#include <beginnormal_vertex>', own ? own.vert : TR_VERT)
       .replace('#include <begin_vertex>', 'vec3 transformed = trP;')
-      .replace('#include <project_vertex>', TR_POS);
+      .replace('#include <project_vertex>', own ? own.pos : TR_POS);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>' + TR_FRAG_PARS)
       .replace('#include <clipping_planes_fragment>', TR_FADE)
       .replace('#include <color_fragment>', TR_SURF)
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = trNv; vec3 nonPerturbedNormal = normal;')
       .replace('#include <lights_lambert_pars_fragment>', TR_LIGHT)
-      .replace('#include <lights_fragment_begin>', sunLitLoop('vTrF.z'))
+      .replace('#include <lights_fragment_begin>', sunLitLoop('vTrF.z', '0.4'))
+      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= vec3( 2.10, 2.05, 1.85 );')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n#ifdef TR_A2C\n  gl_FragColor.a = trCov;\n#endif');
   };
-  m.customProgramCacheKey = () => 'vs-trees' + role;
+  m.customProgramCacheKey = () => 'vs-trees' + role + (own ? own.name : '');
   return m;
 }
 
@@ -962,6 +967,7 @@ function treesBoot() {
         dA: new Int32Array(cap), dB: new Int32Array(cap), dC: new Int32Array(cap), nA: 0, nB: 0, nC: 0,
         stA: new Uint32Array(cap), stB: new Uint32Array(cap), stC: new Uint32Array(cap) });
     }
+    natSoon(...SPECIES.map((S) => S.mesh));
   }, 0x7EE5);
   let NR = 0;
   for (const L of LAYERS) {
@@ -1045,4 +1051,5 @@ export {
   TR_PICK,
   TR_U,
   treeGen,
+  treeMaterial,
 };

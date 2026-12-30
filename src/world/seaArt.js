@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { renderer } from '../render/renderer.js';
 import { NATURE, natQuiet, natRng } from './nature.js';
-import { TILE_GLSL, natBake } from './landArt.js';
+import { TILE_GLSL, natBake, natCompile } from './landArt.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: SEA ART — the two wave sheets the open sea is made of (NATURE only)
@@ -127,6 +127,7 @@ if (NATURE && (renderer.extensions.has('EXT_color_buffer_float') || renderer.ext
   const m = new THREE.Mesh(tri, add);
   m.frustumCulled = false; sc.add(m);
   const pass = (mat, rt) => { m.material = mat; renderer.setRenderTarget(rt); renderer.render(sc, cam); };
+  natCompile(A, [add, push, slope]);
   [['uWind', WIND_T, WIND_SLOPE, 2.9], ['uChopT', CHOP_T, CHOP_SLOPE, 1.3]].forEach(([slot, T, rms, chop], kind) => {
     const L = waveList(kind, T, rms);
     const waves = new THREE.DataTexture(new Float32Array(L.flat()), L.length, 1, THREE.RGBAFormat, THREE.FloatType);

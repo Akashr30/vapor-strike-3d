@@ -54,6 +54,21 @@
         rgba(150,196,168,0) 40%, rgba(150,196,168,.30) 80%, rgba(140,190,162,.46) 100%),
       linear-gradient(to top, rgba(150,196,168,.24), rgba(150,196,168,.06) 34%);}
 
+  /* The real look (nature layer on): no scan lines and no tint over the picture, only the soft
+     corners of a lens. Its sky is a bright one, so what is written on it gets a dark edge. */
+  body.real #grade{background:radial-gradient(ellipse 88% 84% at 50% 48%,rgba(0,0,0,0) 54%,rgba(3,8,12,.09) 82%,rgba(2,6,9,.26) 100%)}
+  body.real #grade::after,body.real #tint{display:none}
+  body.real #hud .pnl,body.real #mpInfo,body.real #mpZone{background:linear-gradient(rgba(5,14,12,.68),rgba(5,14,12,.56));text-shadow:0 0 4px rgba(0,18,9,.95),0 1px 1px rgba(0,0,0,.7)}
+  body.real #hud .lbl,body.real #mpInfo .lbl,body.real #mpZone .lbl,body.real #mpZoneD{color:rgba(164,252,200,.94)}
+  body.real .mpTag .bx{text-shadow:0 0 3px rgba(0,16,12,.95),0 0 7px rgba(0,16,12,.75),0 1px 2px rgba(0,0,0,.8)}
+  body.real .mpTag em:not(:empty){color:#f0fff7;background:rgba(5,14,12,.50);padding:0 5px 1px}
+  body.real #hToast{color:#f2fff7;text-shadow:0 0 2px rgba(0,22,12,.95),0 0 5px rgba(0,22,12,.85),0 0 22px rgba(0,30,18,.70),0 2px 3px rgba(0,0,0,.7)}
+  body.real #hWarn{background:rgba(32,6,3,.56);color:#ffa58d}
+  body.real #hudFx .bore{border-color:rgba(168,255,204,.92);box-shadow:0 0 0 1px rgba(0,26,14,.55),inset 0 0 0 1px rgba(0,26,14,.55),0 0 7px rgba(0,20,10,.60)}
+  body.real #hudFx .bore::before,body.real #hudFx .bore::after{background:rgba(168,255,204,.92);box-shadow:0 0 0 1px rgba(0,26,14,.45)}
+  body.real #screens .frame{background:linear-gradient(rgba(3,14,12,.46),rgba(3,14,12,.30))}
+  body.real #screens .kick{background:rgba(2,10,7,.58)}
+
   /* ══════════ HUD — military-green monochrome, never eats pointer events ══════════
      Every panel is position:fixed to a corner, so the middle of the frame (jet,
      reticle, bandits) is left completely alone. #hudMain carries the show/hide

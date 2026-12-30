@@ -192,7 +192,7 @@ function fireEnemyRound(e, t) {
   // one hot spit per round: the flash is what makes a distant bandit read as firing
   late.emit(late.fxFire, _ewA.x, _ewA.y, _ewA.z, _ewB.x * 30, _ewB.y * 30, _ewB.z * 30,
     0.06, 1.3, 2.3, 1, 0.72, 0.44, 0.95, 1, 0.30, 0.10, 0, 5, 0);
-  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('egun');
+  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('egun', _ewA);
   return b;
 }
 
@@ -308,7 +308,7 @@ function launchEMissile(e) {
   m.decoy = null; m.trailAcc = 0;
   _ewB.set(0, 0, -1).applyQuaternion(m.mesh.quaternion);
   late.FX.muzzleFlash(_ewA, _ewB);
-  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('missile');
+  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('missile', _ewA);
   if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('warning');
   return m;
 }
@@ -324,7 +324,7 @@ function detonateEMissile(m, at3) {
   // must not punch the lens the way one on your wing does
   const d = pos.distanceTo(G.player.root.position);
   late.FX.shake(clamp01(1 - d / 130) * 0.30);
-  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('explosion');
+  if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at(_mslBoom.water ? 'splash' : 'explosion', pos);
 }
 
 /** Nearest live decoy within FLARE_R, ahead of the seeker, and clear of the jet. */

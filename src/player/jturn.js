@@ -85,7 +85,7 @@ function jturnStart() {
   // just be overwritten two orders later.
   if (typeof late.FX !== 'undefined' && late.FX.shake) late.FX.shake(0.45);
   if (typeof late.SFX !== 'undefined' && late.SFX.play) {
-    late.SFX.play('missile');                              // closest thing to an airframe whoosh
+    late.SFX.play('swing');
     if (dodged) late.SFX.play('flare');
   }
   if (typeof late.HUD !== 'undefined' && late.HUD.toast) {

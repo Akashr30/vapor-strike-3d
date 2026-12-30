@@ -2,7 +2,8 @@
 
 import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
-import { camera, renderer, scene } from '../render/renderer.js';
+import { scene } from '../render/renderer.js';
+import { natBoot, natSoon } from './landArt.js';
 import { NATURE, natQuiet } from './nature.js';
 
 // ══════════════════════════════════════════════════════════════
@@ -31,10 +32,10 @@ import { NATURE, natQuiet } from './nature.js';
 //    (zero scale), and drawn through a 1×1 scissor in case a shader ignores its
 //    matrices; an empty draw range or instance count is lifted to one primitive for
 //    that draw only and put back straight after.
-// Before that frame every program is handed to the driver at once (renderer.compile): it
-// builds them side by side while the rest of the game starts, and the frame then only waits
-// for the slowest. Asked for one by one, as they are drawn, they add up to seconds on a
-// browser's very first visit.
+// Before that frame every program is handed to the driver: the big ones the moment they are
+// made (natSoon, landArt.js), the rest here, all at once. It builds them side by side while the
+// rest of the game starts, and the frame then only waits for the slowest. Asked for one by one,
+// as they are drawn, they add up to seconds on a browser's very first visit.
 //
 // The stand-ins leave the scene after that one frame but stay referenced here, so the
 // look-alike materials are never disposed (that would release their programs).
@@ -116,8 +117,9 @@ function warmBoot() {
     p.onBeforeRender = warmBefore; p.onAfterRender = warmAfter;
   }
   for (const p of WARM) scene.add(p);
-  renderer.compile(scene, camera);
+  natSoon(scene);
   for (const p of WARM) scene.remove(p);
+  natQuiet(natBoot, 0x424F4F54);              // all the programs are on their way: now paint what the boot has to paint
   let phase = 0;
   registerSystem('naturewarm', 99.9, () => {
     if (phase > 1) return;

@@ -86,7 +86,7 @@ class RemotePlayer {
     else send({ t: 'hit', target: this.pid, dmg: Math.round(damage * MP_GUN_SCALE * 100) / 100, kind: 'guns' });
     this.hitsOut = (this.hitsOut || 0) + 1;
     this.hitT = 0.16;
-    if (typeof SFX !== 'undefined' && SFX.play) SFX.play('hit');
+    if (typeof SFX !== 'undefined' && SFX.play) SFX.at('hit', this.root.position);
     return false;                            // never "killed" here: its owner says so
   }
 
@@ -161,6 +161,7 @@ class RemotePlayer {
         this.model.localToWorld(_v2.set(0, 0.02, -6.25));
         _v1.set(0, 0, -1).applyQuaternion(r.quaternion);
         FX.muzzleFlash(_v2, _v1);
+        if (typeof SFX !== 'undefined' && SFX.play) SFX.at('rgun', _v2);
       }
     }
   }
@@ -176,7 +177,7 @@ class RemotePlayer {
       FX.explosion(this.root.position, 1.5);
       const d = this.root.position.distanceTo(G.player.root.position);
       FX.shake(clamp01(1 - d / 400) * 0.5);
-      if (typeof SFX !== 'undefined' && SFX.play) SFX.play('explosion');
+      if (typeof SFX !== 'undefined' && SFX.play) SFX.at('explosion', this.root.position, 1.2);
       if (late.crashJet) late.crashJet(this);          // what falls out of it (fx/crash.js)
     }
     this.root.visible = false;

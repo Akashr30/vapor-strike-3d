@@ -59,13 +59,17 @@ src/render/  src/world/   renderer, sky, lens flare · ocean, islands, terrain, 
 src/world/nature.js       the NATURE switch (?nature=0) + shared maths: natHash/natNoise/natRng,
                           natQuiet (the Math.random guard), forestDensity (the biome rule), forestGlade (the
                           clearings in it: planter and painter both, or far canopy is drawn on bare ground)
-src/world/haze.js         nature: skyAt(direction), the sky dome's colour as one GLSL function, and distance haze
-                          made of it: far things fade into the sky BEHIND them, not into one flat colour
-src/world/landArt.js      nature: the land's three tiling sheets (stone, soil, canopy), painted by the GPU at
+src/world/air.js          nature: the colour of the sky, worked out at boot from what air does to sunlight, as one small
+                          block of colours; the sun's and the sky's light at every hour come from the same sum (AIR.at)
+src/world/haze.js         nature: skyAt(direction), that sky as one GLSL function, and distance haze made of it: far
+                          things fade into the sky BEHIND them, not into one flat colour. HULL = the mark of a hull (clouds)
+src/world/landArt.js      nature: the land's four tiling sheets (stone, soil, canopy, grass), painted by the GPU at
                           boot, and natBake() = draw into a texture now and again after a lost context
 src/world/land.js         nature: what all land looks like: natGround() paints a vertex (soil, rock, sand,
                           snow, forest), landMaterial() turns that into a surface per pixel, SUN_GLSL =
                           what blocks the sun (hills, clouds, trees), shared with the trees
+src/world/meadow.js       nature: grass that stands up round you when you fly low: 12000 tufts in one draw call, placed by
+                          the vertex shader from two maps (shore.js's heights; the land near you painted from above)
 src/world/shore.js        nature: a height map of the DRAWN land, seen from above, which waves.js reads: where the
                           water ends, clear shallows, surf, calm water at the beach, the land mirrored in it
 src/world/seaArt.js       nature: the two tiling wave sheets (wind sea, chop), worked out by the GPU at boot
@@ -75,7 +79,8 @@ src/world/waves.js        nature: the sea: five layers of those sheets on the ga
 src/world/cloudArt.js     nature: five clouds grown from balls at boot, lit, and photographed from 10 sides x 4
                           heights into one sheet (sunlight, skylight, depth, thickness); the lit blocks are kept
 src/world/cloudNear.js    nature: the clouds you can fly into: a near one is no card but its lit block, and every ray
-                          of the eye marches through it, at half the screen's fineness
+                          of the eye marches through it, at half the screen's fineness. A bandit or the bomber in a
+                          cloud gets a second march that ends on its hull, or it would be cut off along a torn line
 src/world/clouds.js       nature: which clouds stand where (they belong to places, hashed), one card each that
                           blends the four nearest photographs (the near ones go to cloudNear.js), and the
                           shadows they lay on land and sea
@@ -102,11 +107,19 @@ src/world/natureWarm.js   nature: one-frame shader warm-up at boot (imported LAS
                           for every renderable + look-alikes for what is built on first use, so no
                           program or Metal pipeline is first compiled mid-flight; all programs are
                           handed to the driver at once first (renderer.compile), side by side
-src/entities/su57/        the Su-57 model factory (also used for enemy jets)
+src/entities/su57/        the Su-57 model factory (also used for enemy jets): the classic jet of plates
+src/entities/su57/airframe.js  nature: the jet's true shape: top() and belly(), two height fields over one outline; and the
+                          tools to build such a skin (shade, web, wing, pack …), which the bomber uses too
+src/entities/su57/skin.js nature: what a jet is made of: paint, panel lines, steel, glass, the light on it, moving tail and
+                          wheels, its own shadow. DRESS.jet() hangs it on the classic jet; SKIN and pen() are its parts
 src/player/  src/camera/  input, flight, J-turn · chase / cockpit / HUD camera
 src/cockpit/              factory.js = interior art; pass.js = the second render pass
 src/enemies/ src/combat/  enemies, waves, boss · lock-on, missiles, guns, flares, collisions
+src/enemies/bomber.js     nature: the bomber's true shape and skin, hung on the twelve parts boss.js builds, flies, breaks up
 src/fx/ src/audio/ src/ui/ src/game/ src/net/   effects · sound · HUD, radar · flow · telemetry
+src/audio/bank.js         every real sound, worked out as numbers in a worker once the start screen stands (no files)
+src/audio/mix.js          where each is heard from and how loud: the plane, passes with Doppler, echo, the cockpit's walls
+src/audio/sfx.js          the switchboard: SFX.play(name), SFX.at(name, place). The old beeps: ?sound=old, or ?nature=0
 src/fx/soot.js            nature: fire, smoke, white water, dirt and scraps: one kind of puff that lives through all of it
                           (flame, soot, worn away), lit like the clouds, sorted far to near, two draws (behind
                           the clouds, before them), and hidden by a near cloud pixel by pixel. The table SOOT holds every kind
@@ -170,8 +183,8 @@ build.mjs                 the bundler step
   countdown's first frames as one seeded stream, so it is the same world however frames fall), and the end of
   `drawRadar` → `late.mpRadarOverlay` (undefined unless a match is on). Re-check with the
   replay comparison below after touching any of them.
-- **The NATURE layer** (sea, clouds, the carrier's look, rock, snow, beaches, rivers, forests and their shadows, fire, smoke and crashes,
-  engine flames, spray behind a low jet, start-screen gulls) is
+- **The NATURE layer** (sky and light, sea, clouds, the carrier's look, rock, snow, beaches, rivers, forests, meadows and their shadows, the
+  jets' and the bomber's skin, fire, smoke and crashes, engine flames, spray behind a low jet, real sounds, start-screen gulls) is
   **on by default**; `?nature=0` is the classic look — exactly the old pixels and the old
   state (the replay's `exact` mode checks it). Rules for every nature module:
   - **Visual only.** Nothing solid, lockable or on radar; never feed `groundHeightAt`,
@@ -211,23 +224,66 @@ build.mjs                 the bundler step
     12.5 units is never painted (land.js): keep the water opaque from 11 units down.
     Round the carrier the swell is lower (`seaSwell`), in waves.js and in `ride` alike.
   - **Open water must stay lighter than a jet's shaded side** (`opD` / `opL` in world.js): that side is about 5 to 10
-    of 100 on screen, the water 17 to 25. It was as dark as the jets once, worst at dusk, and bandits vanished in it.
+    of 100 on screen, the water 24 to 43. It was as dark as the jets once, worst at dusk, and bandits vanished in it:
+    judge it on a picture, with bandits in it, for `opD` / `opL` look far too bright on paper in the last hour.
     Shallows, wash and crests are shares of `opL` (else the shallows turn darker than the open sea at dusk).
   - **The classic sea, clouds and ship are still built** with nature on, then not drawn (their
     `Math.random` draws and state must stay the same): `cldMat.visible = false`, `cvMats.*.visible
     = false`. `cldDraw()` still moves and recycles the classic clouds; what is drawn (and what
     the sun's flare asks for) is `cldSky`, filled by clouds.js.
   - **A near cloud is the block its card has photographs of** (cloudNear.js), so the change-over (`CN_IN` … `CN_OUT`,
-    740 to 880 units) does not show. Change density, small billows or colouring (`CLOUD_COL`) in both, or it will.
+    1180 to 1400 units) does not show. Its fine shape (`carve()`) and its colour (`cloudCol()`) are ONE function each,
+    in cloudArt.js, for photograph and near cloud alike: change them there, never in one of the two.
     - Nothing in it may turn with the camera: a card that turned to the eye is what made clouds swim about you
       as you flew in. Everything is pinned to the cloud (`oPlace`).
-    - Where two clouds overlap, their light may mix, their places never (`own`): it shows as thin lines.
     - Of two that run into each other the order is `egg()`'s key, not the distance to their middles.
-    - What else is in the sky has to ask it: smoke (`uMist`), the sun's flare (`cldSky.veil`).
+    - What else is in the sky has to ask it: smoke (`uMist`), the sun's flare (`cldSky.veil`). A hull that can be in a
+      cloud is marked in the stencil (`...HULL` on its material); without the mark the mist cuts it off.
     - clouds.js hands the near ones out after every camera system (`cloudDeal`, 91.1): a frame-old camera shakes them.
+    - The thin ice clouds high up are not clouds of this kind but part of the dome (haze.js, `uPuff`'s alpha).
   - **Anything that fades with distance needs `HAZE_U`** among its uniforms: three's fog is replaced by
     `skyAt()`. A material with its own `onBeforeCompile` or a ShaderMaterial must add it itself, or
-    it fades to black. `skyAt()` is already a colour on screen: mix it in after the tone map.
+    it fades to black. `skyAt()` is already a colour on screen: mix it in after the tone map (`hazed()`, `hazeOf()`).
+    A jet's hull gets none before 600 units (`hullHaze`, skin.js), or bandits pale into the sea in the middle of a fight.
+    The sky itself is painted after everything solid (haze.js: renderOrder 1, at the far end of the depth), so only
+    where it shows: that saves a millisecond wherever something stands before it.
+  - **The colours of the hour have ONE source** (air.js). The sun goes from 24° down to 2° over a run; what the sky, the
+    haze, the sun's and the sky's light are at that height is `AIR.now`. Never give one of them a colour by hand.
+  - **The jets' and the bomber's skins are only a look.** The classic models are still built (their `Math.random` draws
+    belong to the game), then not drawn. Flames, vapour, smoke and turrets hang on fixed places, so the new shapes keep
+    the engines, wing tips, fins and turrets where the classic ones have them. What a face is made of hangs on its points
+    (`M`): where that changes there must be two rows of points in one place, or the edge comes out in teeth.
+    A nozzle's petals are counted twice, in the skin and in the lid that burner.js lays in it (`FLAPS`, the bomber 16).
+    boss.js reaches the bomber's skin as `late.dressBoss` and `late.burnPart`, undefined with nature off.
+  - **A bandit is darker than the sea and the sky behind it**; keep it so when you touch either (see "Open water").
+  - **Sounds** (bank.js, mix.js): `make()` must stand alone, its text is what the worker gets. A new name needs an entry in
+    mix.js and an old beep in sfx.js. In flight one hears the PLANE and nothing else: hiss was heard as rain on the glass and as
+    an open car window; a NOTE that holds, however soft, as one long "goinnnnn"; a pitch that SLIDES, down above all, as
+    "eeeewww"; and smooth noise as air, not an engine. What makes it an engine (top of bank.js): waves piled up into fronts
+    (`pile`), a little more of it than the ear can take (`OVER`), and a second copy about three thousandths of a second late
+    that never moves (`AGAIN`; without it everything is wind or water).
+    - **The player picked these** from 75 (2026-12-30); keep them recognisable. Take-off, Shift, hard turns: `own` + `burner`,
+      with `spool` running up. Flying along, climbing, diving: `roar`, the other jets' own, heard twice and with a breath of
+      engine below it (alone it is wind and water); it swells in a climb and in a dive. The cockpit: `own` + `turbine`, and in
+      a climb or a dive that roar through the walls. J-turn: `jturn`. Mach 1: `sonic`, loud with the cone of fog
+      (`late.coneUp`), softer and at most every 20 s elsewhere. They are parts of ONE engine (`engines()`) that come forward
+      and go back; nothing is switched.
+    - Tried and turned down: `turbine` in climbs and dives, and `spool` in everything.
+    - What turns (`turbine`, `spool`) wavers, sinks when nothing happens, may run up, and is taken away while it comes down
+      (`us.drop`).
+    - Tune it with a listener, not by numbers alone: the Mac's own sound recogniser (SoundAnalysis, `SNClassifySoundRequest`,
+      a few lines of Swift) named every version just as the player did: water, gong, wind, siren, and at last "aircraft".
+    - The beeps in the headset get louder with the engines (`N.phones`), or a lock is not heard on the burner.
+    - The other jets, missiles, guns and blasts are liked as they are: bank.js draws them from the same row of chances as
+      before (it sets `s` anew behind the engines and behind `sonic`).
+  - **Sound and picture are one moment** (mix.js `engines()`; the player's words when they were not: "really bad"). Our own jet
+    is heard from the CAMERA like every other, with distance and Doppler: on the catapult it leaves the lens, then the lens
+    rushes up to it. The burner's sound comes and goes by the flame's own law (burner.js: 7.5 and 5 a second; change both).
+    Nothing far away is late, though the truth would be. The mix runs after the camera (order 91.4).
+    The browser needs up to a second to make an AudioContext, and the page stands still meanwhile: so it is made ahead,
+    asleep (`SFX.early()`), and the first click only wakes it. That and the worker of the sounds start right BEHIND the boot
+    (a timer), never during it: every core is busy with the shaders then, and a first visit would take longer. To check: the
+    loudness of a rendered flight, frame by frame, beside its pictures (the flame grows and the sound jumps in the same one).
   - **Crashes are only a look** (fx/crash.js). The game's own wreck (enemies.js `stepWreck`) still lives out its
     3.4 s, unseen, and effects.js still counts out every classic puff (`_mute`: they are just not born): their
     `Math.random` draws belong to the game. The modules before it reach it as `late.burst`, `burnTrail`, `jetHit`,
@@ -247,13 +303,15 @@ build.mjs                 the bundler step
     engine pink. The jets' old exhaust discs are still there, black, behind the lid (materials.js, `glow`).
   - **The ship's shape keeps to carrier.js's measures** (deck height, the island's solid box). Do not raise
     a blast deflector behind the jet: it would stand between the launch camera and the jet.
-  - **The blue rim light is the jets' own** (it separates their facets). On bare stone land.js turns
+  - **The blue rim light was made for the classic jets** (it separates their facets). On bare stone land.js turns
     it down (`sunLitLoop`'s second argument), or low sun paints flat rock with blue stripes.
   - **Sunlight is a factor on the key light only** (`sunLitLoop`), never on a colour, and land
     and trees use the same one, so a wood darkens together with its ground. In natGround's
     output snow and sand share a channel (sand is negative).
   - **A baked texture is redrawn after a lost graphics context**: create it with `natBake()`.
     Give a scene that only bakes `matrixWorldAutoUpdate = false` when it sets matrices by hand.
+    While the game starts nothing is painted: every bake stands in line till the end of the boot (`natBoot()`), and what
+    needs a painted thing stands in line behind it (`natLater()`). So `draw` must set all it needs itself.
   - **What a frame costs:** the land's shader is the biggest part, then the near trees. Near trees are
     drawn before the ground (renderOrder -0.5), so what they hide is never painted; clouds shade the
     land per vertex; snow and rock bedding are worked out only where they can show. A cloud round the
@@ -261,9 +319,12 @@ build.mjs                 the bundler step
     builds side by side, a few frames each in turn: one after the other, a busy machine decides.
   - **A first visit compiles every shader**, and that is most of its loading time. Do not call one
     long GLSL function several times in a shader (the land sheets did, five times: 1.5 s; now it is
-    a height map, then a second small pass). Hand the programs of a bake to the driver together
-    (`natCompile()`), before the first is used: it builds them side by side. Measure with a constant changed in each shader:
-    drivers cache compiled programs, so a second run on the same machine tells nothing.
+    a height map, then a second small pass). The driver builds them on the side, so hand each over the moment it is
+    known: a bake's with `natCompile()`, a thing's of the game's own picture with `natSoon()` (which counts the light
+    that effects.js adds later, and passes over what is never drawn). Only then does the rest of the boot cost nothing extra.
+    To measure it, every shader must be new to the driver, which keeps what it has built: add a tiny term with a random
+    number to the end of each `main()`. (A constant changed in code that is not used is thrown away: the driver knows the
+    shader again, and that once made the published version look twice as fast.)
   - **Uploads:** send only what changed (update ranges), and keep a frame's uploads small —
     on the Metal GPU a few hundred KB in one frame stalls it for tens of ms. A new material
     or a new kind of hidden/lazily-built object must be covered by `natureWarm.js` (its
@@ -309,7 +370,8 @@ ahead), `&nature=0` (classic look). With `?dev=1`, `window.__TREES`, `__RV` (riv
 per-spoke beach / rock-coast weights), `__SHORE` (`at(x, z)` = the sea's height map read back: height, land 0..1, height between -14 and 8),
 `__TREEART` (the tree textures and models), `__SHADE` (the shadow boxes), `__SEA`, `__CLOUDS`, `__CLOUDNEAR` and
 `__SHIP` (their uniforms and meshes), `__SMOKE` (`n()` = puffs alive), `__CRASH` (`wreck()`, `sites`, `launch`, `impact`, `burst`), `__BURNER` and
-`__WAKE` (their uniforms and meshes) expose the nature state (`__WARM`: the warm-up stand-ins; `__DEV.terStage`: re-snaps that found the staged
+`__WAKE` (their uniforms and meshes), `__JET` and `__BOMBER` (skins and shapes), `__LANDART`, `__MEADOW`, `__SOUND` (levels, parts,
+`play(name)`) expose the nature state (`__WARM`: the warm-up stand-ins; `__DEV.terStage`: re-snaps that found the staged
 terrain twin ready / partly sent / missed), and `__DEV` carries `terRenderedY`, `islRenderedY`,
 `terSplitBC`, `terSlopeAt`, `islSlopeAt`, `forestDensity`, `terDrawnElev` for ground-contact probes.
 

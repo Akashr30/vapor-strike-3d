@@ -3,6 +3,7 @@
 import { provide } from '../core/late.js';
 import { G, QS, registerSystem } from '../core/boot.js';
 import { clamp01, lerp, rand } from '../core/math.js';
+import { MIX, mixFrame, mixPlay, mixStart, tone } from './mix.js';
 // names an earlier module needs at run time (see core/late.js)
 provide({
   get SFX() { return SFX; },
@@ -11,6 +12,9 @@ provide({
 // ══════════════════════════════════════════════════════════════
 // SECTION: AUDIO/SFX  (order 85)
 // Every sound is SYNTHESISED — no files, no fetches, nothing to fail from file://.
+// This is the switchboard: the one SFX object the rest of the game talks to. What is HEARD
+// comes from mix.js (real sounds, each from its own place); the beeps and hums below are the
+// old set, for `?sound=old` and the classic look.
 // Three rules hold this section together:
 //
 // 1. NOTHING may ever throw. Headless verification has no audio device and a throw
@@ -19,9 +23,11 @@ provide({
 //    context exists. `var SFX`, not const, for the same reason HUD is a var: the
 //    ?lock / ?guns / ?fire dev seeds run `typeof SFX !== 'undefined'` at MODULE
 //    scope, in earlier sections, and `typeof` on a const in its TDZ throws.
-// 2. The AudioContext is created LAZILY FROM A GESTURE (autoplay policy), so
-//    SFX.ready stays false until the first click or keypress. In headless that is
-//    never, which is exactly why the game still runs there.
+// 2. Nothing sounds before a GESTURE (autoplay policy): SFX.ready stays false until the
+//    first click or keypress. In headless that is never, which is exactly why the game
+//    still runs there. The old set makes its AudioContext in that gesture. The real one
+//    has it made BEFORE (early()), asleep: a browser may take a second over it, the page
+//    stands still meanwhile, and that second was the first one of the take-off.
 // 3. Per-shot cost is two nodes. The cannon fires 13×/s and each enemy adds its
 //    own, so the filters live on persistent BUSES and a round is just a
 //    BufferSource + Gain off one shared noise buffer. Continuous sounds (engine,
@@ -37,6 +43,8 @@ let _axNoise = null, _axEngA = null, _axEngB = null, _axEngLP = null, _axEngG = 
 let _axEngN = null, _axEngBP = null, _axEngNG = null;
 let _axEngOn = 1, _axBeep = 0, _axBeepAcc = 1e3, _axWarnAcc = 1e3, _axWarnAlt = 0;
 const _axNext = Object.create(null);       // name -> ctx time the voice may fire again
+// events that only the real set tells apart, and what the old set plays for them
+const AX_OLD = { struck: ['hit'], diveSea: ['explosion'], diveLand: ['explosion'], splash: ['explosion'], swing: ['missile'], pullup: ['warning'], cat: ['missile', 'hit'], rgun: [] };
 const _axErrs = [];                        // diagnostics only; ?sound=1 also logs
 
 // ?sound=1 forces the context up at load (the ONLY way headless exercises this
@@ -120,17 +128,39 @@ var SFX = {
   muted: false,
   ready: false,
 
+  /** The context and the way out of it. Null where there is no Web Audio at all. */
+  open() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    const c = new AC();
+    _axCtx = c; SFX.ctx = c;
+    _axMaster = c.createGain();
+    _axMaster.gain.value = SFX.muted ? 0 : AX_MASTER;
+    _axMaster.connect(c.destination);
+    if (MIX.on) mixStart(c, _axMaster);
+    return c;
+  },
+
+  /** Everything init() needs, made ahead of it and put to sleep. */
+  early() {
+    try { if (!_axCtx) { const c = SFX.open(); if (c && c.suspend) c.suspend(); } } catch (e) { _axCtx = null; axErr(e); }
+  },
+
   /** §6 — MUST be called from a user gesture. Idempotent, and never throws. */
   init() {
     try {
-      if (SFX.ready) return;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;                     // no Web Audio at all: stay silent forever
-      const c = new AC();
-      _axCtx = c; SFX.ctx = c;
-      _axMaster = c.createGain();
-      _axMaster.gain.value = SFX.muted ? 0 : AX_MASTER;
-      _axMaster.connect(c.destination);
+      if (SFX.ready) {                     // (a browser that lets the press pass and only counts the whole click)
+        if (MIX.on && _axCtx.state === 'suspended' && _axCtx.resume) _axCtx.resume();
+        return;
+      }
+      const c = _axCtx || SFX.open();
+      if (!c) return;                      // no Web Audio at all: stay silent forever
+      if (MIX.on) {
+        SFX.ready = true;
+        if (c.state !== 'running' && c.resume) c.resume();
+        axMuteLabel();
+        return;
+      }
       _axSfx = c.createGain(); _axSfx.gain.value = 1; _axSfx.connect(_axMaster);
 
       // persistent filter buses, so the two highest-rate voices allocate no filter
@@ -188,6 +218,8 @@ var SFX = {
   play(name, opts = {}) {
     try {
       if (!SFX.ready || SFX.muted) return;
+      if (MIX.on) { mixPlay(name, opts.gain > 0 ? opts.gain : 1); return; }
+      if (AX_OLD[name]) { for (const n of AX_OLD[name]) SFX.play(n); return; }
       const min = AX_MIN[name];
       if (min) {
         const now = _axCtx.currentTime;
@@ -233,10 +265,18 @@ var SFX = {
     } catch (e) { _axVG = 1; axErr(e); }
   },
 
+  /** The same, for something that happens at a place in the world: it is heard from there. */
+  at(name, pos, gain = 1, old = 1) {     // (`old` = how loud the old set plays it: it knows nothing of places)
+    try {
+      if (!SFX.ready || SFX.muted) return;
+      if (MIX.on) mixPlay(name, gain, pos); else SFX.play(name === 'crashSea' ? 'crash' : name, { gain: old });
+    } catch (e) { axErr(e); }
+  },
+
   /** §6 — continuous hum. Pitch and filter both ride the speed; ramps, never rebuilds. */
   engine(speed01, boosting) {
     try {
-      if (!SFX.ready) return;
+      if (!SFX.ready || MIX.on) return;
       const s = clamp01(speed01), c = _axCtx, t0 = c.currentTime;
       const f = 47 + 44 * s;
       _axEngA.frequency.setTargetAtTime(f, t0, 0.08);
@@ -285,7 +325,20 @@ function axKick() {
 }
 addEventListener('pointerdown', axKick);
 addEventListener('keydown', axKick);
+// another tab in front: the game stands still, so its engines must not roar on behind it
+if (MIX.on) document.addEventListener('visibilitychange', () => {
+  try { if (SFX.ready) { if (document.hidden) _axCtx.suspend(); else _axCtx.resume(); } } catch (e) { axErr(e); }
+});
 if (AX_DEBUG) SFX.init();                  // headless makes no gesture; ?sound=1 stands in
+
+// The context is made as soon as the start screen stands. What takes a browser so long is waking its
+// own sound service; asked for the list of loudspeakers it does that on the side (no permission is
+// needed for it, and the list is not looked at). Where it cannot be asked, a page over plain http,
+// the making itself has to wait for it: then once the start screen has been drawn.
+if (MIX.on) {
+  const md = navigator.mediaDevices, go = () => SFX.early();
+  if (md && md.enumerateDevices) setTimeout(() => md.enumerateDevices().then(go, go), 0); else setTimeout(go, 1500);
+}
 
 // Parameter updates only — voices are fired from wherever the event happens.
 // {always:true} so the hum keeps running on the start screen, and so a pause can
@@ -295,7 +348,7 @@ registerSystem('audio', 85, (dt, t, rdt) => {
   try {
     const p = G.player;
     _axEngOn = (G.state === 'paused' || G.state === 'gameover') ? 0 : 1;
-    SFX.engine(p.boost01, p.boosting);
+    if (!MIX.on) SFX.engine(p.boost01, p.boosting);
     // lock beep: interval collapses as the lock hardens, then the hard lock gets a
     // higher, tighter tick — the ear knows it is done before the reticle turns red
     if (_axBeep > 0 && _axEngOn && !SFX.muted) {
@@ -303,7 +356,8 @@ registerSystem('audio', 85, (dt, t, rdt) => {
       if (_axBeepAcc >= lerp(0.52, 0.075, _axBeep)) {
         _axBeepAcc = 0;
         const hard = G.lockHard;
-        axTone('square', hard ? 1560 : 1080, hard ? 1560 : 1080, hard ? 0.05 : 0.035,
+        if (MIX.on) tone(hard ? 1560 : 1180, hard ? 0.055 : 0.038, hard ? 0.075 : 0.060);
+        else axTone('square', hard ? 1560 : 1080, hard ? 1560 : 1080, hard ? 0.05 : 0.035,
           hard ? 0.055 : 0.040);
       }
     } else _axBeepAcc = 1e3;               // primed: a new lock beeps on its first frame
@@ -312,10 +366,16 @@ registerSystem('audio', 85, (dt, t, rdt) => {
       _axWarnAcc += rdt;
       if (_axWarnAcc >= 0.30) {
         _axWarnAcc = 0; _axWarnAlt ^= 1;
-        axTone('square', _axWarnAlt ? 960 : 700, _axWarnAlt ? 960 : 700, 0.11, 0.062);
+        if (MIX.on) tone(_axWarnAlt ? 1040 : 760, 0.13, 0.11);
+        else axTone('square', _axWarnAlt ? 960 : 700, _axWarnAlt ? 960 : 700, 0.11, 0.062);
       }
     } else _axWarnAcc = 1e3;
   } catch (e) { axErr(e); }
+}, { always: true });
+// the real sounds are heard from the camera, so they come after it (90, 90.5)
+if (MIX.on) registerSystem('mix', 91.4, (dt, t, rdt) => {
+  if (!SFX.ready) return;
+  try { mixFrame(dt, rdt); } catch (e) { axErr(e); }
 }, { always: true });
 
 export {

@@ -31,7 +31,7 @@ import { seaShore } from './ocean.js';
 //    clouds, and the trees (treeShadows.js draws them into a small depth map). The
 //    trees use the same function, so a wood darkens together with its ground.
 // ══════════════════════════════════════════════════════════════
-const C_GRASS = new THREE.Color('#65703f'), C_LUSH = new THREE.Color('#4e6231');
+const C_GRASS = new THREE.Color('#65723f'), C_LUSH = new THREE.Color('#59683a');
 const C_DRY = new THREE.Color('#958a58'), C_HEATH = new THREE.Color('#6b5d46');
 const C_ALPINE = new THREE.Color('#7d7e53'), C_GRAVEL = new THREE.Color('#8a8375');
 const C_FLOOR1 = new THREE.Color('#3b4427'), C_FLOOR2 = new THREE.Color('#585334');
@@ -254,7 +254,7 @@ varying vec4 vMat;
 varying vec3 vNatW;
 varying float vCloud;
 uniform vec3 uNatSnow, uNatSun;
-uniform sampler2D uRock, uGnd, uCan;
+uniform sampler2D uRock, uGnd, uCan, uGrs;
 ${NOISE_GLSL}${TREELIGHT_GLSL}
 vec3 landN; float landSun, landAO, landRough, landRock;
 ${['SAND', C_SAND, 1, 'SILT', C_SILT, 0.5, 'GRAVEL', C_BAR, 1, 'DRYG', C_DRY, 1].reduce((a, v, i, l) => i % 3 ? a : a + `const vec3 ${v} = vec3( ${[l[i + 1].r, l[i + 1].g, l[i + 1].b].map((q) => (q * l[i + 2]).toFixed(4)).join(', ')} );\n`, '')}/* cut stone on the three faces of the world; adds its relief to n */
@@ -278,25 +278,30 @@ const LAND_COLOR = `
   const mat2 R1 = mat2( 0.80, 0.60, -0.60, 0.80 ), R2 = mat2( 0.28, 0.96, -0.96, 0.28 );
   // ── soil and grass: the same sheet at two turned scales
   vec4 g1 = texture2D( uGnd, P / 27.0 ), g2 = texture2D( uGnd, R1 * P / 163.0 );
-  // …and a third, blade-sized, only underfoot
+  // …and the grass itself: from the air its tussocks, two turned layers of the sheet, now the one, now the
+  // other, so that no tussock comes round again every few steps; near by its blades as well
+  vec4 g3 = mix( texture2D( uGrs, R2 * P / 31.0 ), texture2D( uGrs, R1 * P / 43.0 + 0.37 ), smoothstep( 0.42, 0.58, g1.w ) );
   float fine = 1.0 - smoothstep( 60.0, 190.0, dist );
-  vec4 g0 = mix( vec4( 0.5, 0.5, 0.52, 0.5 ), texture2D( uGnd, R2 * P / 6.3 ), fine );
+  vec4 g0 = vec4( 0.5, 0.5, 0.52, 0.5 );
+  if ( fine > 0.0 ) g0 = mix( g0, textureGrad( uGrs, R2 * P / 8.3 + 0.21, R2 * wx.xz / 8.3, R2 * wy.xz / 8.3 ), fine );
   // …sand and gravel run into the grass in tongues, the grass thins and dries toward them
   float sand = clamp( -vNat.y, 0.0, 1.0 ), dry = smoothstep( 0.02, 0.45, sand );
   sand = smoothstep( 0.32, 0.68, sand + 4.0 * sand * ( 1.0 - sand ) * ( ( g2.w - 0.5 ) * 0.9 + ( g1.w - 0.5 ) * 0.8 + ( g0.w - 0.5 ) * 0.3 ) );
   float grass = 1.0 - sand;
   vec3 sandC = mix( mix( SAND, SILT, smoothstep( 0.0, 14.0, -vNatW.y ) ), GRAVEL, smoothstep( 8.0, 13.0, vNatW.y ) );
-  float gt = 0.30 * g0.w + 0.36 * g1.w + 0.34 * g2.w, gl = ( 0.66 + 0.56 * g0.z ) * ( 0.72 + 0.44 * g1.z ) * ( 0.84 + 0.22 * g2.z );
-  vec3 col = mix( vColor, DRYG, 0.6 * dry ) * ( ( 0.72 + 0.62 * gt ) * gl * 1.20 );
+  float gt = 0.20 * g0.w + 0.30 * g3.w + 0.20 * g1.w + 0.30 * g2.w, gl = ( 0.62 + 0.72 * g0.z ) * ( 0.34 + 1.22 * g3.z ) * ( 0.84 + 0.22 * g2.z );
+  vec3 col = mix( vColor, DRYG, 0.6 * dry ) * ( ( 0.72 + 0.62 * gt ) * gl * 1.46 );
   col = mix( col, sandC * ( 0.80 + 0.22 * g2.w + 0.20 * g1.w ), sand );
   col = mix( col, col * vec3( 1.13, 1.03, 0.82 ), grass * smoothstep( 0.50, 0.95, g2.w ) );
   col = mix( col, col * vec3( 0.89, 0.98, 0.90 ), grass * smoothstep( 0.52, 0.12, g2.w ) );
-  vec2 gn = ( ( ( g0.xy * 2.0 - 1.0 ) * R2 ) * 0.34 + ( g1.xy * 2.0 - 1.0 ) * 0.40 + ( ( g2.xy * 2.0 - 1.0 ) * R1 ) * 0.36 ) * ( 0.22 + 0.78 * grass );
+  vec2 gn = ( ( ( g0.xy * 2.0 - 1.0 ) * R2 ) * 0.40 + ( ( g3.xy * 2.0 - 1.0 ) * R2 ) * 0.50 * grass + ( g1.xy * 2.0 - 1.0 ) * 0.16 + ( ( g2.xy * 2.0 - 1.0 ) * R1 ) * 0.22 ) * ( 0.22 + 0.78 * grass );
   // where the sun only grazes the ground its tufts light each other: less relief, no black stripes
   float graze = 0.26 + 0.74 * smoothstep( 0.12, 0.58, dot( N0, uNatSun ) );
   gn *= graze;
   vec3 N = normalize( N0 / N0.y + vec3( gn.x, 0.0, gn.y ) );
-  float ao = mix( 1.0, g1.z * 1.35, 0.45 * grass ), sh = 0.5;
+  float ao = mix( 1.0, g1.z * 1.35, 0.25 * grass ), sh = 0.5;
+  // a blade lets light through: grass between you and the sun glows
+  col *= 1.0 + 0.55 * grass * vec3( 1.0, 0.95, 0.35 ) * pow( max( dot( normalize( vNatW - cameraPosition ), uNatSun ), 0.0 ), 3.0 );
   // ── a wood too far away to draw tree by tree: its closed canopy
   float wood = vMat.y * smoothstep( 330.0, 980.0, dist );
   if ( vMat.y > 0.01 ) {
@@ -319,12 +324,15 @@ const LAND_COLOR = `
     float rel = mix( 1.0, min( 1.0, graze * 1.25 ), smoothstep( 0.82, 0.97, N0.y ) );
     vec4 r1 = stone( vNatW / 46.0, wx / 46.0, wy / 46.0, b, 0.80 * rel, Nr );
     vec4 r2 = stone( vNatW / 211.0, wx / 211.0, wy / 211.0, b, 1.05 * rel, Nr );
+    // (near by, its grain)
+    vec4 r0 = vec4( 0.5, 0.5, 0.62, 0.5 ); float gr = 1.0 - smoothstep( 90.0, 300.0, dist );
+    if ( gr > 0.0 ) { vec3 q = vNatW.zxy / 9.7; r0 = mix( r0, stone( q, wx.zxy / 9.7, wy.zxy / 9.7, b.zxy, 0.0, Nr ), gr ); Nr += gr * 0.55 * rel * vec3( r0.x - 0.5, 0.0, r0.y - 0.5 ); }
     Nr = normalize( Nr );
     sh = 0.5 * r1.z + 0.5 * r2.z;
     rk = smoothstep( 0.34, 0.60, vMat.x + ( sh - 0.52 ) * 0.62 + ( gt - 0.5 ) * 0.22 );
     // grass keeps the ledges
     rk *= 1.0 - 0.75 * smoothstep( 0.84, 0.95, Nr.y ) * ( 1.0 - smoothstep( 0.72, 0.95, vMat.x ) );
-    vec3 rc = stoneCol( clamp( vMat.z + ( r2.w - 0.5 ) * 0.24, 0.0, 1.0 ) ) * ( 0.40 + 0.62 * r1.w + 0.62 * r2.w ) * ( 0.44 + 0.70 * r1.z ) * ( 0.62 + 0.52 * r2.z );
+    vec3 rc = stoneCol( clamp( vMat.z + ( r2.w - 0.5 ) * 0.24, 0.0, 1.0 ) ) * ( 0.44 + 0.60 * r1.w + 0.60 * r2.w ) * ( 0.62 + 0.46 * r1.z ) * ( 0.70 + 0.42 * r2.z ) * ( 0.50 + 0.34 * r0.w + 0.52 * r0.z );
     // BEDDING on real cliffs. It is not ruled: the layers dip and swell, their thickness
     // varies, only some part with a dark seam, and whole faces are left unbedded. Faded
     // by its own frequency on screen, so it cannot shimmer far away
@@ -379,7 +387,7 @@ function landMaterial(mat) {
       normal = normalize( ( viewMatrix * vec4( landN, 0.0 ) ).xyz );`)
       .replace('#include <lights_fragment_begin>', sunLitLoop('landSun', 'mix( 1.0, 0.30, landRock )'))
       .replace('#include <aomap_fragment>', `// the sky, and what the sunlit ground around throws back: that is warm, and grey stone shows it
-      reflectedLight.indirectDiffuse *= landAO * mix( vec3( 1.38 ), vec3( 2.00, 1.78, 1.42 ), landRock );`);
+      reflectedLight.indirectDiffuse *= landAO * mix( vec3( 3.00, 2.55, 2.20 ), vec3( 3.20, 2.85, 2.35 ), landRock );`);
   };
   mat.customProgramCacheKey = () => 'vs-land';
 }

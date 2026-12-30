@@ -77,7 +77,7 @@ function killTarget(t, byPlayer = true) {
   t.worldPos(_killPos);
   FX.explosion(_killPos, t.kind === 'hardpoint' ? 0.8 : 1.3);
   FX.shake(0.18);
-  if (typeof SFX !== 'undefined' && SFX.play) SFX.play('explosion');
+  if (typeof SFX !== 'undefined' && SFX.play) SFX.at('explosion', _killPos, 1.1);
   if (byPlayer) {
     G.kills++;
     addScore(t.scoreValue || 0, _killPos);
@@ -107,7 +107,7 @@ function damagePlayer(amount, cause = '') {
   const f = clamp01(amount / 18);
   FX.flash('#ff3a1e', 0.14 + 0.42 * f);
   FX.shake(0.06 + 0.26 * f);
-  if (typeof SFX !== 'undefined' && SFX.play) SFX.play('hit');
+  if (typeof SFX !== 'undefined' && SFX.play) SFX.play('struck', { gain: 0.45 + 0.55 * f });
   if (G.health <= 0) gameOver(cause);
 }
 

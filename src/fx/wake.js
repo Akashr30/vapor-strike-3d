@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { G, registerSystem } from '../core/boot.js';
+import { provide } from '../core/late.js';
 import { smoothstep } from '../core/math.js';
 import { camera, renderer, scene } from '../render/renderer.js';
 import { NATURE, natQuiet, natRng } from '../world/nature.js';
@@ -89,7 +90,7 @@ void main() {
   float calm = seaCalm( w, length( w - seaGC ) ), h = seaTop( w, calm ) + 0.5;
   vP = vec3( w.x, h, w.y );
   vec3 e = cameraPosition - vP; float d = length( e );
-  vHz = vec4( skyAt( -e / d ), smoothstep( uFogR.x, uFogR.y, d ) );
+  vHz = vec4( skyAt( -e / d ), hazeOf( d, uFogR ) );
   vec4 mv = viewMatrix * vec4( vP, 1.0 );
   gl_Position = projectionMatrix * mv;
   // (pulled toward the eye: the small waves stand higher than the swell it lies on)
@@ -146,7 +147,7 @@ void main() {
   vW = vec4( s, up * tall, a, k );
   vec3 e = cameraPosition - vP; float d = length( e ); vFar = d;
   vB = vec3( up, position.x, smoothstep( 5.0, 22.0, d ) );
-  vHz = vec4( skyAt( -e / d ), smoothstep( uFogR.x, uFogR.y, d ) );
+  vHz = vec4( skyAt( -e / d ), hazeOf( d, uFogR ) );
   gl_Position = seaT - aT.y < 1.9 ? projectionMatrix * viewMatrix * vec4( vP, 1.0 ) : vec4( 0.0, 0.0, 2.0, 1.0 );
 }`,
     fragmentShader: `
@@ -269,6 +270,7 @@ void main() {
   scene.add(cone);
   const toCone = new THREE.Matrix4();
   let coneT = -1, fast = 0;
+  provide({ get coneUp() { return coneT >= 0; } });      // (the boom goes with it: mix.js)
   /** `wet` = how much sea air there is about the player: 1 low over the water, 0 high up or over land. */
   function boom(wet, dt) {
     const p = G.player, b = p.boost01;

@@ -147,7 +147,7 @@ function makeEnemyEntity() {
   const EM = su57Materials('enemy', 'low');
   const fine = [];
   root.traverse((o) => {
-    if (o.isMesh && (o.material === EM.glass || o.material === EM.hole || o.material === EM.dark))
+    if (o.isMesh && (o.material === EM.glass || o.material === EM.hole || o.material === EM.dark || o.userData.fine))
       fine.push(o);
   });
   return {
@@ -160,7 +160,7 @@ function makeEnemyEntity() {
       if (!this.alive) return false;
       this.hp -= damage;
       this.hitT = 0.16;                     // flashes this jet's health bar white
-      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.play('hit');
+      if (typeof late.SFX !== 'undefined' && late.SFX.play) late.SFX.at('hit', root.position);
       if (this.hp <= 0) { late.killTarget(this, source !== 'enemy'); return true; }
       return false;
     },

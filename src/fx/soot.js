@@ -59,7 +59,7 @@ const MIST_GLSL = `
 float clear() {
   if ( uMistPx.x == 0.0 ) return 1.0;
   vec4 m = texture2D( uMist, gl_FragCoord.xy * uMistPx );
-  return m.a < 0.01 ? 1.0 : 1.0 - min( m.a, 1.0 ) * smoothstep( -8.0, 8.0, vFar - m.z / m.a * 1000.0 );
+  return m.a < 0.01 ? 1.0 : 1.0 - min( m.a, 1.0 ) * smoothstep( -8.0, 8.0, vFar - m.z / m.a * 2000.0 );
 }`;
 /* burning fuel by its heat: dark red, orange, yellow, nearly white */
 const FLAME_GLSL = `
@@ -155,7 +155,7 @@ void main() {
   // the lens flies into it: it is torn to wisps and gone, instead of filling the picture
   float n = max( smoothstep( uNear * ( 0.9 * aP.w + 2.0 ), uNear * ( 3.4 * aP.w + 14.0 ), d ), scrap );
   vQ.z *= smoothstep( 0.0, 0.6, n ); vQ.w += 1.05 * ( 1.0 - n );
-  vHz = vec4( skyAt( -e ), smoothstep( uFogR.x, uFogR.y, d ) );
+  vHz = vec4( skyAt( -e ), hazeOf( d, uFogR ) );
   gl_Position = vQ.z > 0.004 ? projectionMatrix * viewMatrix * vec4( w, 1.0 ) : vec4( 0.0, 0.0, 2.0, 1.0 );   // (nothing to see: not drawn)
 }`,
     fragmentShader: `

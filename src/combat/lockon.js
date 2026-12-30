@@ -5,6 +5,7 @@ import { late } from '../core/late.js';
 import { G, QS, registerSystem } from '../core/boot.js';
 import { clamp01, damp, lerp } from '../core/math.js';
 import { camera, scene } from '../render/renderer.js';
+import { NATURE } from '../world/nature.js';
 
 // ══════════════════════════════════════════════════════════════
 // SECTION: LOCK-ON  (order 50)
@@ -48,7 +49,7 @@ function mkLockTex(w, h, draw) {
 const retTexRing = mkLockTex(128, 128, (x, w) => {
   const c = w * 0.5, R = w * 0.344;
   x.strokeStyle = '#fff'; x.lineCap = 'round';
-  x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = w * 0.04;
+  x.shadowColor = NATURE ? 'rgba(0,14,8,1)' : 'rgba(0,0,0,.55)'; x.shadowBlur = w * (NATURE ? 0.055 : 0.04);
   x.lineWidth = w * 0.026;                          // halved with RET_PX
   for (let i = 0; i < 4; i++) {                     // four arcs on the diagonals
     const a0 = i * Math.PI / 2 + Math.PI / 4 - 0.49;
@@ -69,7 +70,7 @@ const retTexRing = mkLockTex(128, 128, (x, w) => {
 const retTexBr = mkLockTex(128, 128, (x, w) => {
   const c = w * 0.5, e = w * 0.40, a = w * 0.19;
   x.strokeStyle = '#fff'; x.lineCap = 'round'; x.lineJoin = 'round';
-  x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = w * 0.04;
+  x.shadowColor = NATURE ? 'rgba(0,14,8,1)' : 'rgba(0,0,0,.55)'; x.shadowBlur = w * (NATURE ? 0.055 : 0.04);
   x.lineWidth = w * 0.044;
   for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
     const px = c + sx * e, py = c + sy * e;

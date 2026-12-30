@@ -9,7 +9,7 @@ import { NATURE, natQuiet } from './nature.js';
 import { HAZE_U, SKY_GLSL } from './haze.js';
 import { seaShore } from './ocean.js';
 import { CLOUD_GLSL, NOISE_GLSL, SUN_U } from './land.js';
-import { natBake } from './landArt.js';
+import { natBake, natCompile, natSoon } from './landArt.js';
 import { CV_DECK_Y, _catPhase, carrier, cvAir, cvMats, cvRadar } from './carrier.js';
 import { DK_H, DK_W, DK_X0, DK_X1, DK_Z0, DK_Z1, K, SHIP } from './shipArt.js';
 
@@ -122,7 +122,7 @@ void main() {
     vec3 pane = mix( vec3( 0.045, 0.060, 0.070 ) + uNight * vec3( 0.62, 0.40, 0.17 ) * ( 0.25 + 0.75 * step( 0.45, natH( vec2( i, floor( vL.z * 0.1 ) ) ) ) ), sky, clamp( F * 1.6, 0.0, 0.95 ) );
     alb = vec3( 0.20, 0.22, 0.24 );
     vec3 fr = lit( alb, N, V, ao, sun, 0.3, vec3( 0.0 ) );
-    gl_FragColor = vec4( mix( mix( pane, fr, bar ), skyAt( -V ), smoothstep( uFogR.x, uFogR.y, vFar ) ), 1.0 );
+    gl_FragColor = vec4( hazed( mix( pane, fr, bar ), -V, hazeOf( vFar, uFogR ) ), 1.0 );
     return;
   }
   if ( kind > 2.5 && kind < 3.5 ) {
@@ -158,7 +158,7 @@ void main() {
     if ( h.x > 0.0 && h.x < 1.0 && h.y > 0.0 && h.y < 1.0 ) sun *= 1.0 - textureLod( uPaint, h, clamp( log2( 1.0 + t * 0.25 ), 0.0, 3.5 ) ).a;
   }
   vec3 N = vec3( n.x * vR.x + n.z * vR.y, n.y, -n.x * vR.y + n.z * vR.x );
-  gl_FragColor = vec4( mix( lit( alb, N, V, ao, sun, gloss, glow ), skyAt( -V ), smoothstep( uFogR.x, uFogR.y, vFar ) ), 1.0 );
+  gl_FragColor = vec4( hazed( lit( alb, N, V, ao, sun, gloss, glow ), -V, hazeOf( vFar, uFogR ) ), 1.0 );
 }` });
   const deck = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT(false), fragmentShader: `${COMMON}
 uniform sampler2D uShade;
@@ -192,11 +192,11 @@ void main() {
   vec2 b = max( abs( q - vec2( 14.3, 8.0 ) ) - vec2( 6.1, 23.0 ), 0.0 );
   float ao = 1.0 - 0.50 * exp( -length( b ) * 0.42 );
   vec3 N = normalize( vec3( 0.0, 1.0, 0.0 ) + fine * 0.10 * vec3( natN( q * 19.0 ) - 0.5, 0.0, natN( q * 19.0 + 50.0 ) - 0.5 ) );
-  gl_FragColor = vec4( mix( lit( alb, N, V, ao, vCl * ( 1.0 - sh ), 0.20 + 0.30 * m.b + 0.15 * m.r, vec3( 0.0 ) ), skyAt( -V ), smoothstep( uFogR.x, uFogR.y, vFar ) ), 1.0 );
+  gl_FragColor = vec4( hazed( lit( alb, N, V, ao, vCl * ( 1.0 - sh ), 0.20 + 0.30 * m.b + 0.15 * m.r, vec3( 0.0 ) ), -V, hazeOf( vFar, uFogR ) ), 1.0 );
 }` });
   const body = new THREE.Mesh(SHIP.geo, steel), top = new THREE.Mesh(SHIP.deck, deck);
   body.frustumCulled = top.frustumCulled = false;
-  carrier.add(body); carrier.add(top);
+  carrier.add(body); carrier.add(top); natSoon(body, top);
   cvRadar.geometry = SHIP.aerial; cvRadar.material = steel;
 
   // ── the shadows, squashed onto the deck
@@ -213,9 +213,10 @@ void main() {
   const caster = (geo, src, list) => { const m = new THREE.Mesh(geo, cast); m.frustumCulled = false; m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false; sc.add(m); list.push({ m, src }); };
   const high = new THREE.BufferGeometry(); high.setAttribute('position', SHIP.geo.attributes.position); high.setIndex(SHIP.geo.index); high.setDrawRange(SHIP.above, SHIP.geo.index.count - SHIP.above);
   caster(high, carrier, aboard);
-  for (const m of cvAir.children) if (!m.material.transparent) caster(m.geometry, carrier, aboard);
+  for (const m of cvAir.children) if (!m.material.transparent) caster(m.geometry, m, aboard);
   G.player.root.traverse((o) => { if (o.isMesh && !o.material.transparent && o.material.visible) caster(o.geometry, o, hero); });
   const last = new Float64Array(12).fill(1e9), now = new Float64Array(12);
+  natCompile(shade, sc, cam);
   const throwShadows = natBake(shade, () => {
     cast.uniforms.uInv.value.copy(carrier.matrixWorld).invert();
     for (const { m, src } of [...aboard, ...hero]) m.matrixWorld.copy(src.matrixWorld);
